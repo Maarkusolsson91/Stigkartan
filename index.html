@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#1f5130">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Älvdalen – stigar, skidspår, skoterleder och skogsbilvägar</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+html,body,#map{margin:0;height:100%}
+body{font:14px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+#map.dim .basemap{filter:grayscale(.85) brightness(1.08) contrast(.85)}
+#status{position:absolute;left:10px;bottom:22px;z-index:1000;background:#fff;padding:6px 10px;border-radius:6px;box-shadow:0 1px 4px #0004;max-width:70vw}
+.leg{background:#fff;padding:8px 10px;border-radius:6px;box-shadow:0 1px 4px #0004;line-height:1.7}
+.leg svg{vertical-align:middle;margin-right:6px}
+.leg label{display:block;margin-top:4px;cursor:pointer}
+.loc{width:44px;height:44px;font-size:22px;line-height:44px;text-align:center;background:#fff;border-radius:6px;box-shadow:0 1px 4px #0004;cursor:pointer;border:0}
+.leaflet-popup-content{font-size:13px}
+.leaflet-popup-content table{border-collapse:collapse}
+.leaflet-popup-content td{padding:1px 6px 1px 0;vertical-align:top}
+</style>
+</head>
+<body>
+<div id="map" class="dim"></div>
+<div id="status">Laddar…</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const T = {
+  track: {name:'Skogsbilvägar (track)', color:'#f39c00', weight:5, dash:null},
+  path:  {name:'Stigar (path/footway/bridleway)', color:'#e3001b', weight:4, dash:null},
+  ski:   {name:'Skidspår', color:'#0a6cff', weight:5, dash:'10 7'},
+  sno:   {name:'Skoterleder', color:'#a100d6', weight:6, dash:'1 10'}
+};
+const ORDER = ['track','path','ski','sno'];
+
+const map = L.map('map', {preferCanvas:true, zoomControl:true}).setView([61.227,14.04], 12);
+const base = {
+  'OSM standard': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, className:'basemap', attribution:'© OpenStreetMap-bidragsgivare'}),
+  'OpenTopoMap': L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {maxZoom:17, className:'basemap', attribution:'© OpenStreetMap, SRTM | © OpenTopoMap'}),
+  'Satellit': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {maxZoom:19, className:'basemap', attribution:'© Esri'})
+};
+base['OSM standard'].addTo(map);
+
+const groups = {};
+ORDER.forEach(k => groups[k] = L.layerGroup().addTo(map));
+const overlays = {};
+ORDER.forEach(k => {
+  const s = T[k];
+  const sw = `<svg width="34" height="10"><line x1="2" y1="5" x2="32" y2="5" stroke="${s.color}" stroke-width="${Math.min(s.weight,6)}" stroke-linecap="round" ${s.dash?`stroke-dasharray="${s.dash}"`:''}/></svg>`;
+  overlays[sw + s.name] = groups[k];
+});
+overlays['Pister (OpenSnowMap)'] = L.tileLayer('https://tiles.opensnowmap.org/pistes/{z}/{x}/{y}.png', {maxZoom:18, opacity:.9, attribution:'© OpenSnowMap'});
+overlays['Skidleder (Waymarked Trails)'] = L.tileLayer('https://tile.waymarkedtrails.org/slopes/{z}/{x}/{y}.png', {maxZoom:18, opacity:.8, attribution:'© Waymarked Trails'});
+L.control.layers(base, overlays, {collapsed: window.innerWidth < 700, position:'topright'}).addTo(map);
+
+const opt = L.control({position:'topright'});
+opt.onAdd = () => {
+  const d = L.DomUtil.create('div','leg');
+  d.innerHTML = '<label><input type="checkbox" id="dim" checked> Tona ner bakgrundskartan</label>';
+  L.DomEvent.disableClickPropagation(d);
+  return d;
+};
+opt.addTo(map);
+document.getElementById('dim').addEventListener('change', e => document.getElementById('map').classList.toggle('dim', e.target.checked));
+L.control.scale({imperial:false}).addTo(map);
+
+// Min position
+const me = L.layerGroup().addTo(map);
+let follow = false, first = true;
+const locBtn = L.control({position:'topleft'});
+locBtn.onAdd = () => {
+  const b = L.DomUtil.create('button','loc');
+  b.title = 'Visa min position'; b.textContent = '◎';
+  L.DomEvent.disableClickPropagation(b);
+  b.onclick = () => {
+    if (!navigator.geolocation) { say('Telefonen kan inte ge position här.'); return; }
+    follow = true; first = true;
+    map.locate({watch:true, enableHighAccuracy:true});
+    say('Söker din position…');
+  };
+  return b;
+};
+locBtn.addTo(map);
+map.on('locationfound', e => {
+  me.clearLayers();
+  L.circle(e.latlng, {radius:e.accuracy, color:'#1a73e8', weight:1, fillOpacity:.12, interactive:false}).addTo(me);
+  L.circleMarker(e.latlng, {radius:8, color:'#fff', weight:3, fillColor:'#1a73e8', fillOpacity:1}).addTo(me);
+  if (first) { map.setView(e.latlng, Math.max(map.getZoom(), 14)); first = false; }
+});
+map.on('locationerror', e => say('Kunde inte hämta position: ' + e.message));
+
+// Spara som app (offline-stöd)
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(()=>{});
+
+const status = document.getElementById('status');
+const say = t => status.textContent = t;
+
+// Skrivs utan färdiga HTML-koder, så att raden inte förstörs om koden kopieras via en sida som tolkar dem
+const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+
+function classify(t) {
+  const out = [];
+  if (!t) return out;
+  if (t.highway === 'track') out.push('track');
+  if (/^(path|footway|bridleway)$/.test(t.highway || '')) out.push('path');
+  if (/nordic|skitour/.test(t['piste:type'] || '') || (t.route === 'piste' && t['piste:type'] !== 'snowmobile' && t['piste:type'] !== 'downhill') || t.route === 'ski') out.push('ski');
+  if (/designated|official/.test(t.snowmobile || '') || t['piste:type'] === 'snowmobile' || t.route === 'snowmobile') out.push('sno');
+  return out;
+}
+
+const LABEL = {track:'Skogsbilväg', path:'Stig', ski:'Skidspår', sno:'Skoterled'};
+function popup(el, kinds) {
+  const t = el.tags || {};
+  const keys = ['name','ref','highway','tracktype','surface','smoothness','mtb:scale','sac_scale','piste:type','piste:grooming','snowmobile','route','operator','access'];
+  const rows = keys.filter(k => t[k] != null).map(k => `<tr><td><b>${esc(k)}</b></td><td>${esc(t[k])}</td></tr>`).join('');
+  const typ = el.type === 'relation' ? 'relation' : 'way';
+  return `<b>${esc(t.name || kinds.map(k => LABEL[k]).join(' + '))}</b><table>${rows}</table>
+    <a href="https://www.openstreetmap.org/${typ}/${el.id}" target="_blank" rel="noopener">Visa i OSM</a> ·
+    <a href="https://www.openstreetmap.org/edit?${typ}=${el.id}" target="_blank" rel="noopener">Redigera</a>`;
+}
+
+const seen = new Set();
+function draw(geom, kinds, el) {
+  const ll = geom.map(p => [p.lat, p.lon]);
+  kinds.forEach(k => {
+    const s = T[k];
+    // vit kant under stigar och vägar så de syns mot bakgrunden
+    if (k === 'track' || k === 'path') L.polyline(ll, {color:'#fff', weight:s.weight+3, opacity:.9, interactive:false}).addTo(groups[k]);
+    L.polyline(ll, {color:s.color, weight:s.weight, opacity:.95, dashArray:s.dash, lineCap:k==='sno'?'round':'butt'})
+      .bindPopup(() => popup(el, kinds)).addTo(groups[k]);
+  });
+}
+
+function handle(data) {
+  let n = 0;
+  for (const el of data.elements) {
+    const key = el.type + el.id;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const kinds = classify(el.tags);
+    if (!kinds.length) continue;
+    if (el.type === 'way' && el.geometry) { draw(el.geometry, kinds, el); n++; }
+    else if (el.type === 'relation' && el.members) {
+      const rk = kinds.filter(k => k === 'ski' || k === 'sno');
+      if (!rk.length) continue;
+      el.members.forEach(m => { if (m.type === 'way' && m.geometry) draw(m.geometry.filter(Boolean), rk, el); });
+      n++;
+    }
+  }
+  return n;
+}
+
+const SERVERS = ['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter','https://overpass.private.coffee/api/interpreter'];
+const loaded = [];
+let busy = false, pending = false;
+
+function covered(b) { return loaded.some(l => l.contains(b)); }
+
+async function load() {
+  if (map.getZoom() < 11) { say('Zooma in för att ladda stigar och leder.'); return; }
+  const view = map.getBounds();
+  if (covered(view)) { say('Klart.'); return; }
+  if (busy) { pending = true; return; }
+  busy = true;
+  const b = view.pad(0.3);
+  const bb = [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()].map(x => x.toFixed(4)).join(',');
+  const q = `[out:json][timeout:90];(
+    way["highway"~"^(path|footway|bridleway|track)$"](${bb});
+    way["piste:type"~"nordic|skitour|snowmobile"](${bb});
+    way["snowmobile"~"designated|official"](${bb});
+    relation["route"~"^(snowmobile|piste|ski)$"](${bb});
+  );out geom;`;
+  say('Hämtar data från OpenStreetMap…');
+  let ok = false;
+  for (const url of SERVERS) {
+    try {
+      const r = await fetch(url, {method:'POST', body:'data=' + encodeURIComponent(q), headers:{'Content-Type':'application/x-www-form-urlencoded'}});
+      if (!r.ok) throw new Error(r.status);
+      const n = handle(await r.json());
+      loaded.push(b);
+      say(`Klart – ${n} nya objekt laddade. Panorera för att ladda mer.`);
+      ok = true;
+      break;
+    } catch (e) { say('Servern svarade inte, provar nästa…'); }
+  }
+  if (!ok) say(navigator.onLine ? 'Kunde inte nå Overpass-servrarna. Försök igen om en stund.' : 'Ingen uppkoppling – visar det som redan är laddat.');
+  busy = false;
+  if (pending) { pending = false; load(); }
+}
+
+let timer;
+map.on('moveend', () => { clearTimeout(timer); timer = setTimeout(load, 400); });
+load();
+}
+</script>
+</body>
+</html>
