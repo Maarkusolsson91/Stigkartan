@@ -14,30 +14,35 @@ html,body,#map{margin:0;height:100%}
 body{font:14px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 #map.dim .basemap{filter:grayscale(.85) brightness(1.08) contrast(.85)}
 #status{position:absolute;left:10px;bottom:22px;z-index:1000;background:#fff;padding:6px 10px;border-radius:6px;box-shadow:0 1px 4px #0004;max-width:70vw}
+#status:empty{display:none}
 .leg{background:#fff;padding:8px 10px;border-radius:6px;box-shadow:0 1px 4px #0004;line-height:1.7}
 .leg svg{vertical-align:middle;margin-right:6px}
 .leg label{display:block;margin-top:4px;cursor:pointer}
-.loc{width:44px;height:44px;font-size:22px;line-height:44px;text-align:center;background:#fff;border-radius:6px;box-shadow:0 1px 4px #0004;cursor:pointer;border:0}
+.loc{width:44px;height:44px;font-size:22px;line-height:44px;text-align:center;background:#fff;border-radius:6px;box-shadow:0 1px 4px #0004;cursor:pointer;border:0;display:block}
+.loc+.loc{margin-top:8px}
 .leaflet-popup-content{font-size:13px}
 .leaflet-popup-content table{border-collapse:collapse}
 .leaflet-popup-content td{padding:1px 6px 1px 0;vertical-align:top}
 </style>
 </head>
 <body>
-<div id="map" class="dim"></div>
+<div id="map"></div>
 <div id="status">Laddar…</div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
 {
+// Tunna, streckade linjer i stil med vanliga friluftskartor
 const T = {
-  track: {name:'Skogsbilvägar (track)', color:'#f39c00', weight:5, dash:null},
-  path:  {name:'Stigar (path/footway/bridleway)', color:'#e3001b', weight:4, dash:null},
-  ski:   {name:'Skidspår', color:'#0a6cff', weight:5, dash:'10 7'},
-  sno:   {name:'Skoterleder', color:'#a100d6', weight:6, dash:'1 10'}
+  track: {name:'Skogsbilvägar', color:'#1c1c1c', weight:2,   dash:'7 4'},
+  path:  {name:'Stigar',        color:'#1c1c1c', weight:1.5, dash:'3 3'},
+  ski:   {name:'Skidspår',      color:'#d61ad6', weight:2.2, dash:null},
+  sno:   {name:'Skoterleder',   color:'#2b3fe0', weight:2,   dash:null}
 };
 const ORDER = ['track','path','ski','sno'];
+const LABEL = {track:'Skogsbilväg', path:'Stig', ski:'Skidspår', sno:'Skoterled'};
 
-const map = L.map('map', {preferCanvas:true, zoomControl:true}).setView([61.227,14.04], 12);
+const map = L.map('map', {preferCanvas:true}).setView([61.227,14.04], 13);
+const renderer = L.canvas({padding:0.5, tolerance:8}); // tolerance: lättare att träffa tunna linjer med fingret
 const base = {
   'OSM standard': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, className:'basemap', attribution:'© OpenStreetMap-bidragsgivare'}),
   'OpenTopoMap': L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {maxZoom:17, className:'basemap', attribution:'© OpenStreetMap, SRTM | © OpenTopoMap'}),
@@ -45,22 +50,20 @@ const base = {
 };
 base['OSM standard'].addTo(map);
 
-const groups = {};
-ORDER.forEach(k => groups[k] = L.layerGroup().addTo(map));
-const overlays = {};
+const groups = {}, overlays = {};
 ORDER.forEach(k => {
+  groups[k] = L.layerGroup().addTo(map);
   const s = T[k];
-  const sw = `<svg width="34" height="10"><line x1="2" y1="5" x2="32" y2="5" stroke="${s.color}" stroke-width="${Math.min(s.weight,6)}" stroke-linecap="round" ${s.dash?`stroke-dasharray="${s.dash}"`:''}/></svg>`;
+  const sw = `<svg width="34" height="10"><line x1="2" y1="5" x2="32" y2="5" stroke="${s.color}" stroke-width="${s.weight+0.5}" ${s.dash?`stroke-dasharray="${s.dash}"`:''}/></svg>`;
   overlays[sw + s.name] = groups[k];
 });
 overlays['Pister (OpenSnowMap)'] = L.tileLayer('https://tiles.opensnowmap.org/pistes/{z}/{x}/{y}.png', {maxZoom:18, opacity:.9, attribution:'© OpenSnowMap'});
-overlays['Skidleder (Waymarked Trails)'] = L.tileLayer('https://tile.waymarkedtrails.org/slopes/{z}/{x}/{y}.png', {maxZoom:18, opacity:.8, attribution:'© Waymarked Trails'});
 L.control.layers(base, overlays, {collapsed: window.innerWidth < 700, position:'topright'}).addTo(map);
 
 const opt = L.control({position:'topright'});
 opt.onAdd = () => {
   const d = L.DomUtil.create('div','leg');
-  d.innerHTML = '<label><input type="checkbox" id="dim" checked> Tona ner bakgrundskartan</label>';
+  d.innerHTML = '<label><input type="checkbox" id="dim"> Tona ner bakgrundskartan</label>';
   L.DomEvent.disableClickPropagation(d);
   return d;
 };
@@ -68,133 +71,205 @@ opt.addTo(map);
 document.getElementById('dim').addEventListener('change', e => document.getElementById('map').classList.toggle('dim', e.target.checked));
 L.control.scale({imperial:false}).addTo(map);
 
-// Min position
+const status = document.getElementById('status');
+const say = t => status.textContent = t;
+const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+
+// Knappar: min position och uppdatera
 const me = L.layerGroup().addTo(map);
-let follow = false, first = true;
-const locBtn = L.control({position:'topleft'});
-locBtn.onAdd = () => {
-  const b = L.DomUtil.create('button','loc');
-  b.title = 'Visa min position'; b.textContent = '◎';
-  L.DomEvent.disableClickPropagation(b);
-  b.onclick = () => {
-    if (!navigator.geolocation) { say('Telefonen kan inte ge position här.'); return; }
-    follow = true; first = true;
-    map.locate({watch:true, enableHighAccuracy:true});
-    say('Söker din position…');
-  };
-  return b;
+let first = true;
+const btns = L.control({position:'topleft'});
+btns.onAdd = () => {
+  const d = L.DomUtil.create('div');
+  d.innerHTML = '<button class="loc" id="bLoc" title="Visa min position">◎</button><button class="loc" id="bUpd" title="Hämta senaste data från OSM">⟳</button>';
+  L.DomEvent.disableClickPropagation(d);
+  return d;
 };
-locBtn.addTo(map);
+btns.addTo(map);
+document.getElementById('bLoc').onclick = () => {
+  if (!navigator.geolocation) { say('Telefonen kan inte ge position här.'); return; }
+  first = true;
+  map.locate({watch:true, enableHighAccuracy:true});
+  say('Söker din position…');
+};
 map.on('locationfound', e => {
   me.clearLayers();
   L.circle(e.latlng, {radius:e.accuracy, color:'#1a73e8', weight:1, fillOpacity:.12, interactive:false}).addTo(me);
   L.circleMarker(e.latlng, {radius:8, color:'#fff', weight:3, fillColor:'#1a73e8', fillOpacity:1}).addTo(me);
-  if (first) { map.setView(e.latlng, Math.max(map.getZoom(), 14)); first = false; }
+  if (first) { map.setView(e.latlng, Math.max(map.getZoom(), 14)); first = false; say(''); }
 });
 map.on('locationerror', e => say('Kunde inte hämta position: ' + e.message));
 
-// Spara som app (offline-stöd)
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(()=>{});
-
-const status = document.getElementById('status');
-const say = t => status.textContent = t;
-
-// Skrivs utan färdiga HTML-koder, så att raden inte förstörs om koden kopieras via en sida som tolkar dem
-const esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
-
+// ---------- Data ----------
 function classify(t) {
   const out = [];
   if (!t) return out;
   if (t.highway === 'track') out.push('track');
   if (/^(path|footway|bridleway)$/.test(t.highway || '')) out.push('path');
-  if (/nordic|skitour/.test(t['piste:type'] || '') || (t.route === 'piste' && t['piste:type'] !== 'snowmobile' && t['piste:type'] !== 'downhill') || t.route === 'ski') out.push('ski');
+  if (/nordic|skitour/.test(t['piste:type'] || '') || (t.route === 'piste' && !/snowmobile|downhill/.test(t['piste:type'] || '')) || t.route === 'ski') out.push('ski');
   if (/designated|official/.test(t.snowmobile || '') || t['piste:type'] === 'snowmobile' || t.route === 'snowmobile') out.push('sno');
   return out;
 }
+const KEEP = ['name','ref','highway','tracktype','surface','smoothness','mtb:scale','sac_scale','piste:type','piste:grooming','snowmobile','route','operator','access'];
 
-const LABEL = {track:'Skogsbilväg', path:'Stig', ski:'Skidspår', sno:'Skoterled'};
-function popup(el, kinds) {
-  const t = el.tags || {};
-  const keys = ['name','ref','highway','tracktype','surface','smoothness','mtb:scale','sac_scale','piste:type','piste:grooming','snowmobile','route','operator','access'];
-  const rows = keys.filter(k => t[k] != null).map(k => `<tr><td><b>${esc(k)}</b></td><td>${esc(t[k])}</td></tr>`).join('');
-  const typ = el.type === 'relation' ? 'relation' : 'way';
-  return `<b>${esc(t.name || kinds.map(k => LABEL[k]).join(' + '))}</b><table>${rows}</table>
-    <a href="https://www.openstreetmap.org/${typ}/${el.id}" target="_blank" rel="noopener">Visa i OSM</a> ·
-    <a href="https://www.openstreetmap.org/edit?${typ}=${el.id}" target="_blank" rel="noopener">Redigera</a>`;
-}
-
-const seen = new Set();
-function draw(geom, kinds, el) {
-  const ll = geom.map(p => [p.lat, p.lon]);
-  kinds.forEach(k => {
-    const s = T[k];
-    // vit kant under stigar och vägar så de syns mot bakgrunden
-    if (k === 'track' || k === 'path') L.polyline(ll, {color:'#fff', weight:s.weight+3, opacity:.9, interactive:false}).addTo(groups[k]);
-    L.polyline(ll, {color:s.color, weight:s.weight, opacity:.95, dashArray:s.dash, lineCap:k==='sno'?'round':'butt'})
-      .bindPopup(() => popup(el, kinds)).addTo(groups[k]);
-  });
-}
-
-function handle(data) {
-  let n = 0;
+// Gör om svaret från Overpass till en kompakt form som går snabbt att rita och spara
+function compact(data) {
+  const out = [];
+  const r5 = x => Math.round(x * 1e5) / 1e5;
+  const line = g => g.filter(Boolean).map(p => [r5(p.lat), r5(p.lon)]);
   for (const el of data.elements) {
-    const key = el.type + el.id;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    const kinds = classify(el.tags);
-    if (!kinds.length) continue;
-    if (el.type === 'way' && el.geometry) { draw(el.geometry, kinds, el); n++; }
+    const k = classify(el.tags);
+    if (!k.length) continue;
+    const tg = {};
+    KEEP.forEach(x => { if (el.tags[x] != null) tg[x] = el.tags[x]; });
+    if (el.type === 'way' && el.geometry) out.push({id:'way/' + el.id, k, tg, g:[line(el.geometry)]});
     else if (el.type === 'relation' && el.members) {
-      const rk = kinds.filter(k => k === 'ski' || k === 'sno');
+      const rk = k.filter(x => x === 'ski' || x === 'sno');
       if (!rk.length) continue;
-      el.members.forEach(m => { if (m.type === 'way' && m.geometry) draw(m.geometry.filter(Boolean), rk, el); });
-      n++;
+      const g = el.members.filter(m => m.type === 'way' && m.geometry).map(m => line(m.geometry)).filter(l => l.length > 1);
+      if (g.length) out.push({id:'relation/' + el.id, k:rk, tg, g});
     }
   }
-  return n;
+  return out;
 }
 
-const SERVERS = ['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter','https://overpass.private.coffee/api/interpreter'];
-const loaded = [];
-let busy = false, pending = false;
+function popup(o) {
+  const rows = Object.entries(o.tg).map(([k, v]) => `<tr><td><b>${esc(k)}</b></td><td>${esc(v)}</td></tr>`).join('');
+  const [typ, id] = o.id.split('/');
+  return `<b>${esc(o.tg.name || o.k.map(k => LABEL[k]).join(' + '))}</b><table>${rows}</table>
+    <a href="https://www.openstreetmap.org/${typ}/${id}" target="_blank" rel="noopener">Visa i OSM</a> ·
+    <a href="https://www.openstreetmap.org/edit?${typ}=${id}" target="_blank" rel="noopener">Redigera</a>`;
+}
 
-function covered(b) { return loaded.some(l => l.contains(b)); }
-
-async function load() {
-  if (map.getZoom() < 11) { say('Zooma in för att ladda stigar och leder.'); return; }
-  const view = map.getBounds();
-  if (covered(view)) { say('Klart.'); return; }
-  if (busy) { pending = true; return; }
-  busy = true;
-  const b = view.pad(0.3);
-  const bb = [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()].map(x => x.toFixed(4)).join(',');
-  const q = `[out:json][timeout:90];(
-    way["highway"~"^(path|footway|bridleway|track)$"](${bb});
-    way["piste:type"~"nordic|skitour|snowmobile"](${bb});
-    way["snowmobile"~"designated|official"](${bb});
-    relation["route"~"^(snowmobile|piste|ski)$"](${bb});
-  );out geom;`;
-  say('Hämtar data från OpenStreetMap…');
-  let ok = false;
-  for (const url of SERVERS) {
-    try {
-      const r = await fetch(url, {method:'POST', body:'data=' + encodeURIComponent(q), headers:{'Content-Type':'application/x-www-form-urlencoded'}});
-      if (!r.ok) throw new Error(r.status);
-      const n = handle(await r.json());
-      loaded.push(b);
-      say(`Klart – ${n} nya objekt laddade. Panorera för att ladda mer.`);
-      ok = true;
-      break;
-    } catch (e) { say('Servern svarade inte, provar nästa…'); }
+let drawn = new Set();
+function draw(list) {
+  for (const o of list) {
+    for (const k of o.k) {
+      const key = k + o.id;
+      if (drawn.has(key)) continue;
+      drawn.add(key);
+      const s = T[k];
+      L.polyline(o.g, {renderer, color:s.color, weight:s.weight, opacity:.9, dashArray:s.dash, smoothFactor:1.5})
+        .bindPopup(() => popup(o)).addTo(groups[k]);
+    }
   }
-  if (!ok) say(navigator.onLine ? 'Kunde inte nå Overpass-servrarna. Försök igen om en stund.' : 'Ingen uppkoppling – visar det som redan är laddat.');
-  busy = false;
-  if (pending) { pending = false; load(); }
 }
+
+// Kartan delas in i rutor (ca 5 × 5 km). Varje ruta hämtas en gång och sparas i telefonen.
+const DLAT = 0.05, DLON = 0.1, FRESH = 6 * 3600e3, KEEPMS = 30 * 864e5;
+const tileId = (i, j) => i + '_' + j;
+const tileBox = (i, j) => [i * DLAT, j * DLON, (i + 1) * DLAT, (j + 1) * DLON].map(x => x.toFixed(4)).join(',');
+
+// Liten nyckel/värde-lagring i IndexedDB (tål att den saknas)
+let dbp = null;
+function db() {
+  if (dbp) return dbp;
+  dbp = new Promise(res => {
+    try {
+      const r = indexedDB.open('stigkarta', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('tiles');
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => res(null);
+    } catch (e) { res(null); }
+  });
+  return dbp;
+}
+async function dbGet(id) {
+  const d = await db(); if (!d) return null;
+  return new Promise(res => { try { const q = d.transaction('tiles').objectStore('tiles').get(id); q.onsuccess = () => res(q.result || null); q.onerror = () => res(null); } catch (e) { res(null); } });
+}
+async function dbPut(id, v) {
+  const d = await db(); if (!d) return;
+  try { d.transaction('tiles', 'readwrite').objectStore('tiles').put(v, id); } catch (e) {}
+}
+async function dbClear() {
+  const d = await db(); if (!d) return;
+  try { d.transaction('tiles', 'readwrite').objectStore('tiles').clear(); } catch (e) {}
+}
+
+const SERVERS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
+let sIdx = 0;
+async function fetchTile(i, j) {
+  const q = `[out:json][timeout:60][bbox:${tileBox(i, j)}];(way[highway~"^(path|footway|bridleway|track)$"];way["piste:type"~"nordic|skitour|snowmobile"];way[snowmobile~"designated|official"];relation[route~"^(snowmobile|piste|ski)$"];);out geom;`;
+  for (let n = 0; n < SERVERS.length; n++) {
+    const url = SERVERS[(sIdx + n) % SERVERS.length];
+    const ctl = new AbortController();
+    const to = setTimeout(() => ctl.abort(), 30000);
+    try {
+      const r = await fetch(url, {method:'POST', body:'data=' + encodeURIComponent(q), headers:{'Content-Type':'application/x-www-form-urlencoded'}, signal:ctl.signal});
+      clearTimeout(to);
+      if (!r.ok) throw new Error(r.status);
+      const list = compact(await r.json());
+      sIdx = (sIdx + n) % SERVERS.length; // fortsätt med servern som svarade
+      return list;
+    } catch (e) { clearTimeout(to); }
+  }
+  throw new Error('ingen server svarade');
+}
+
+const state = {}; // tileId -> 'loading' | 'done'
+let gen = 0;
+async function load(force) {
+  if (map.getZoom() < 11) { say('Zooma in för att se stigar och leder.'); return; }
+  const g = ++gen;
+  const b = map.getBounds();
+  const tiles = [];
+  for (let i = Math.floor(b.getSouth() / DLAT); i <= Math.floor(b.getNorth() / DLAT); i++)
+    for (let j = Math.floor(b.getWest() / DLON); j <= Math.floor(b.getEast() / DLON); j++)
+      if (force || !state[tileId(i, j)]) tiles.push([i, j]);
+  if (!tiles.length) { say(''); return; }
+  // Mitten först, så att det du tittar på dyker upp tidigast
+  const c = map.getCenter();
+  tiles.sort((a, z) => Math.hypot(a[0] + .5 - c.lat / DLAT, a[1] + .5 - c.lng / DLON) - Math.hypot(z[0] + .5 - c.lat / DLAT, z[1] + .5 - c.lng / DLON));
+
+  // 1) Rita direkt det som redan finns sparat
+  const toFetch = [];
+  await Promise.all(tiles.map(async ([i, j]) => {
+    const id = tileId(i, j);
+    state[id] = 'loading';
+    const hit = force ? null : await dbGet(id);
+    if (hit && Date.now() - hit.t < KEEPMS) {
+      draw(hit.list);
+      if (Date.now() - hit.t < FRESH) { state[id] = 'done'; return; }
+    }
+    toFetch.push([i, j]);
+  }));
+  if (!toFetch.length) { say(''); return; }
+
+  // 2) Hämta resten, tre rutor åt gången
+  let left = toFetch.length, failed = 0;
+  say(`Hämtar från OpenStreetMap… ${left} kvar`);
+  const queue = toFetch.slice();
+  const worker = async () => {
+    while (queue.length) {
+      const [i, j] = queue.shift();
+      const id = tileId(i, j);
+      try {
+        const list = await fetchTile(i, j);
+        draw(list);
+        dbPut(id, {t:Date.now(), list});
+        state[id] = 'done';
+      } catch (e) { failed++; delete state[id]; }
+      left--;
+      if (g === gen) say(left ? `Hämtar från OpenStreetMap… ${left} kvar` : (failed ? (navigator.onLine ? 'Vissa delar kunde inte hämtas. Tryck ⟳ för att försöka igen.' : 'Ingen uppkoppling – visar det som är sparat.') : ''));
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+}
+
+document.getElementById('bUpd').onclick = async () => {
+  await dbClear();
+  for (const k in state) delete state[k];
+  drawn = new Set();
+  ORDER.forEach(k => groups[k].clearLayers());
+  load(true);
+};
 
 let timer;
-map.on('moveend', () => { clearTimeout(timer); timer = setTimeout(load, 400); });
-load();
+map.on('moveend', () => { clearTimeout(timer); timer = setTimeout(() => load(false), 250); });
+load(false);
+
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 </script>
 </body>
