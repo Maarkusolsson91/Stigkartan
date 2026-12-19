@@ -7,7 +7,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<title>Älvdalen – stigar, skidspår, skoterleder och skogsbilvägar</title>
+<title>Stigkartan</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <style>
 html,body,#map{margin:0;height:100%}
@@ -25,6 +25,14 @@ body{font:14px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 #panel input[type=checkbox]{flex:none;min-height:0;width:20px;height:20px}
 .res{display:block;width:100%;text-align:left;margin-top:6px;padding:8px 10px!important;height:auto}
 .res small{display:block;color:#555}
+.tl{max-height:42vh;overflow:auto;margin-top:6px;border-top:1px solid #ddd}
+.trk{padding:8px 0;border-bottom:1px solid #ddd}
+#panel .trk label{margin:0;align-items:flex-start}
+.trk small{display:block;color:#555;font-size:13px}
+#panel .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;padding-left:28px}
+#panel .acts button{min-height:36px;font-size:14px;padding:0 10px}
+#recPill{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:1002;background:#c92a2a;color:#fff;border:0;border-radius:20px;padding:0 14px;min-height:40px;font:600 15px system-ui,sans-serif;box-shadow:0 1px 6px #0006;cursor:pointer}
+#recPill[hidden]{display:none}
 .leg{background:#fff;padding:8px 10px;border-radius:6px;box-shadow:0 1px 4px #0004;line-height:1.7}
 .leg svg{vertical-align:middle;margin-right:6px}
 .leg label{display:block;margin-top:4px;cursor:pointer}
@@ -46,6 +54,7 @@ body{font:14px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 <div id="map"></div>
 <div id="status">Laddar…</div>
 <div id="panel" hidden></div>
+<button id="recPill" hidden></button>
 <input type="file" id="gpxIn" accept=".gpx,application/gpx+xml,application/octet-stream,text/xml" multiple hidden>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
@@ -160,33 +169,92 @@ function drawContours(cv, e, z, mask) {
   g.strokeStyle = `rgba(176,120,70,${.32 * k})`; g.lineWidth = .5; g.stroke(thin);
   g.strokeStyle = `rgba(176,120,70,${.55 * k})`; g.lineWidth = .5 + .4 * k; g.stroke(thick);
 }
+// Gemensam beräkning av en ruta med höjdkurvor (används i bakgrundsprocessen, eller här om den saknas)
+async function contourCanvas(cz, cx, cy, getDem, cv) {
+  const Z = Math.min(cz, 15), sc = 2 ** (cz - Z), px = cx / sc | 0, py = cy / sc | 0;
+  const src = await getDem(Z, px, py);
+  if (!src) return false;
+  let e = src, nm = flatMask(src, 256), mask = nm;
+  if (sc > 1) { // inzoomat: skala upp en del av rutan
+    const sz = 256 / sc, ox = (cx % sc) * sz, oy = (cy % sc) * sz;
+    e = new Float32Array(65536);
+    for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
+      const fx = Math.min(255, ox + x / sc), fy = Math.min(255, oy + y / sc), x0 = fx | 0, y0 = fy | 0, x1 = Math.min(255, x0 + 1), y1 = Math.min(255, y0 + 1), tx = fx - x0, ty = fy - y0;
+      e[y * 256 + x] = (src[y0 * 256 + x0] * (1 - tx) + src[y0 * 256 + x1] * tx) * (1 - ty) + (src[y1 * 256 + x0] * (1 - tx) + src[y1 * 256 + x1] * tx) * ty;
+    }
+    mask = new Uint8Array(65536);
+    for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) mask[y * 256 + x] = nm[Math.min(255, Math.round(oy + y / sc)) * 256 + Math.min(255, Math.round(ox + x / sc))];
+  }
+  drawContours(cv, blur(e, 256), cz, dilate(mask, 256, 3 + sc));
+  return true;
+}
+const workerSrc = `
+${blur}
+${flatMask}
+${dilate}
+${drawContours}
+${contourCanvas}
+const cache = new Map();
+function dem(z, x, y) {
+  const k = z + '/' + x + '/' + y;
+  if (!cache.has(k)) {
+    if (cache.size > 60) cache.delete(cache.keys().next().value);
+    cache.set(k, (async () => {
+      try {
+        const r = await fetch('https://s3.amazonaws.com/elevation-tiles-prod/terrarium/' + k + '.png');
+        if (!r.ok) return null;
+        const bm = await createImageBitmap(await r.blob());
+        const c = new OffscreenCanvas(256, 256), g = c.getContext('2d');
+        g.drawImage(bm, 0, 0);
+        const d = g.getImageData(0, 0, 256, 256).data, e = new Float32Array(65536);
+        for (let i = 0; i < 65536; i++) e[i] = d[i * 4] * 256 + d[i * 4 + 1] + d[i * 4 + 2] / 256 - 32768;
+        return e;
+      } catch (err) { return null; }
+    })());
+  }
+  return cache.get(k);
+}
+onmessage = async ev => {
+  const {id, z, x, y} = ev.data;
+  let bmp = null;
+  try { const cv = new OffscreenCanvas(256, 256); if (await contourCanvas(z, x, y, dem, cv)) bmp = cv.transferToImageBitmap(); } catch (err) {}
+  postMessage({id, bmp}, bmp ? [bmp] : []);
+};`;
+let cw = null, cwId = 0;
+const cwJobs = new Map(), contourDone = new Map();
+function cwFail() { cw = null; for (const f of cwJobs.values()) f(undefined); cwJobs.clear(); }
+try {
+  if (window.Worker && window.OffscreenCanvas && window.Path2D) {
+    cw = new Worker(URL.createObjectURL(new Blob([workerSrc], {type:'text/javascript'})));
+    cw.onmessage = e => { const f = cwJobs.get(e.data.id); cwJobs.delete(e.data.id); if (f) f(e.data.bmp); };
+    cw.onerror = cwFail;
+  }
+} catch (e) { cw = null; }
+function rememberContour(key, bmp) {
+  contourDone.set(key, bmp);
+  if (contourDone.size > 250) { const k = contourDone.keys().next().value; const old = contourDone.get(k); contourDone.delete(k); try { old.close(); } catch (e) {} }
+}
 const Contours = L.GridLayer.extend({
   createTile(c, done) {
     const cv = document.createElement('canvas'); cv.width = cv.height = 256;
-    const Z = Math.min(c.z, 15), sc = 2 ** (c.z - Z), px = c.x / sc | 0, py = c.y / sc | 0;
-    demTile(Z, px, py).then(src => {
-      if (src) {
-        let e = src, nm = flatMask(src, 256), mask = nm;
-        if (sc > 1) { // inzoomat: skala upp en del av rutan
-          const sz = 256 / sc, ox = (c.x % sc) * sz, oy = (c.y % sc) * sz;
-          e = new Float32Array(65536);
-          for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
-            const fx = Math.min(255, ox + x / sc), fy = Math.min(255, oy + y / sc), x0 = fx | 0, y0 = fy | 0, x1 = Math.min(255, x0 + 1), y1 = Math.min(255, y0 + 1), tx = fx - x0, ty = fy - y0;
-            e[y * 256 + x] = (src[y0 * 256 + x0] * (1 - tx) + src[y0 * 256 + x1] * tx) * (1 - ty) + (src[y1 * 256 + x0] * (1 - tx) + src[y1 * 256 + x1] * tx) * ty;
-          }
-          mask = new Uint8Array(65536);
-          for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) mask[y * 256 + x] = nm[Math.min(255, Math.round(oy + y / sc)) * 256 + Math.min(255, Math.round(ox + x / sc))];
-        }
-        drawContours(cv, blur(e, 256), c.z, dilate(mask, 256, 3 + sc));
-      }
-      done(null, cv);
-    });
+    const key = c.z + '/' + c.x + '/' + c.y, hit = contourDone.get(key);
+    if (hit) { cv.getContext('2d').drawImage(hit, 0, 0); setTimeout(() => done(null, cv), 0); return cv; }
+    const local = () => contourCanvas(c.z, c.x, c.y, demTile, cv).catch(() => {}).then(() => done(null, cv));
+    if (cw) {
+      const id = ++cwId;
+      cwJobs.set(id, bmp => {
+        if (bmp === undefined) return local(); // bakgrundsprocessen gick inte – räkna här i stället
+        if (bmp) { rememberContour(key, bmp); cv.getContext('2d').drawImage(bmp, 0, 0); }
+        done(null, cv);
+      });
+      cw.postMessage({id, z:c.z, x:c.x, y:c.y});
+    } else local();
     return cv;
   }
 });
 overlays['Höjdkurvor'] = new Contours({pane:'cont', minZoom:10, maxZoom:19, attribution:'Höjddata: AWS'});
 const gpxGroup = L.layerGroup().addTo(map);
-overlays['Mina GPX-spår'] = gpxGroup;
+overlays['Mina spår'] = gpxGroup;
 const mineGroup = L.layerGroup().addTo(map);
 overlays['Mina ändringar i OSM'] = mineGroup;
 overlays['Pister (OpenSnowMap)'] = L.tileLayer('https://tiles.opensnowmap.org/pistes/{z}/{x}/{y}.png', {maxZoom:18, opacity:.9, attribution:'© OpenSnowMap'});
@@ -197,8 +265,8 @@ overlays['Tona ner bakgrundskartan'] = dimLayer;
 L.control.layers(base, overlays, {collapsed: window.innerWidth < 700, position:'topright'}).addTo(map);
 
 L.control.scale({imperial:false}).addTo(map);
-const VERSION = 'v14';
-map.attributionControl.setPrefix('Stigkarta ' + VERSION);
+const VERSION = 'v17';
+map.attributionControl.setPrefix('Stigkartan ' + VERSION);
 
 const $ = id => document.getElementById(id);
 const status = $('status');
@@ -227,7 +295,8 @@ btns.onAdd = () => {
       <button class="mi" id="bSearch">Sök plats</button>
       <button class="mi" id="bMeas">Mät avstånd / planera tur</button>
       <button class="mi" id="bRound">Föreslå en runda</button>
-      <button class="mi" id="bGpx">Jämför GPX med OSM</button>
+      <button class="mi" id="bTracks">Mina spår</button>
+      <button class="mi" id="bRec">Spela in spår</button>
       <button class="mi" id="bMine">Mina ändringar i OSM</button>
       <button class="mi" id="bOff">Spara för offline</button>
       <button class="mi" id="bUpd">Hämta senaste data</button>
@@ -248,11 +317,14 @@ $('bLoc').onclick = () => {
   say('Söker din position…');
 };
 let myPos = null;
-map.on('locationfound', e => {
-  myPos = e.latlng;
+function showMe(ll, acc) {
+  myPos = ll;
   me.clearLayers();
-  L.circle(e.latlng, {radius:e.accuracy, color:'#1a73e8', weight:1, fillOpacity:.12, interactive:false}).addTo(me);
-  L.circleMarker(e.latlng, {radius:8, color:'#fff', weight:3, fillColor:'#1a73e8', fillOpacity:1, interactive:false}).addTo(me);
+  L.circle(ll, {radius:acc, color:'#1a73e8', weight:1, fillOpacity:.12, interactive:false}).addTo(me);
+  L.circleMarker(ll, {radius:8, color:'#fff', weight:3, fillColor:'#1a73e8', fillOpacity:1, interactive:false}).addTo(me);
+}
+map.on('locationfound', e => {
+  showMe(e.latlng, e.accuracy);
   if (first) { map.setView(e.latlng, Math.max(map.getZoom(), 14)); first = false; say(''); }
 });
 map.on('locationerror', e => say('Kunde inte hämta position: ' + e.message));
@@ -303,18 +375,63 @@ function tapPopup(layer, html) {
   return layer;
 }
 
-let drawn = new Set();
-function draw(list) {
-  for (const o of list) {
-    for (const k of o.k) {
-      const key = k + o.id;
-      if (drawn.has(key)) continue;
-      drawn.add(key);
-      const s = T[k];
-      if (s.casing) L.polyline(o.g, {renderer, color:s.casing, weight:s.weight + 2, opacity:.9, smoothFactor:1.5, interactive:false}).addTo(groups[k]);
-      tapPopup(L.polyline(o.g, {renderer, color:s.color, weight:s.weight, opacity:s.casing ? 1 : .9, dashArray:s.dash, smoothFactor:1.5}),
-        () => popupHtml(o.id, o.tg, o.tg.name || o.k.map(k => LABEL[k]).join(' + '))).addTo(groups[k]);
+// Varje ruta ritas som en enda linje per typ (i stället för en per stig) – mycket mindre att rita när kartan flyttas
+const tileData = new Map(); // ruta -> {list, layers}
+function setTile(id, list) {
+  unsetTile(id);
+  const layers = [];
+  for (const k of ORDER) {
+    const lines = [];
+    for (const o of list) if (o.k.includes(k)) for (const g of o.g) lines.push(g);
+    if (!lines.length) continue;
+    const s = T[k];
+    const pl = L.polyline(lines, {renderer, color:s.color, weight:s.weight, opacity:.9, dashArray:s.dash, smoothFactor:1.5});
+    pl.on('click', e => {
+      if (measuring) return;
+      const o = wayAt(e.latlng, k);
+      if (o) L.popup().setLatLng(e.latlng).setContent(popupHtml(o.id, o.tg, o.tg.name || o.k.map(x => LABEL[x]).join(' + '))).openOn(map);
+    });
+    pl.addTo(groups[k]);
+    layers.push([k, pl]);
+  }
+  tileData.set(id, {list, layers});
+}
+function unsetTile(id) {
+  const t = tileData.get(id);
+  if (!t) return;
+  t.layers.forEach(([k, pl]) => groups[k].removeLayer(pl));
+  tileData.delete(id);
+}
+// Vilken stig/väg trycktes på? Letar bland rutorna runt punkten.
+function wayAt(ll, k) {
+  const i0 = Math.floor(ll.lat / DLAT), j0 = Math.floor(ll.lng / DLON), P = map.latLngToLayerPoint(ll);
+  const pad = 0.002;
+  let best = null, bd = 18;
+  for (let i = i0 - 1; i <= i0 + 1; i++) for (let j = j0 - 1; j <= j0 + 1; j++) {
+    const t = tileData.get(tileId(i, j)); if (!t) continue;
+    for (const o of t.list) {
+      if (!o.k.includes(k)) continue;
+      if (!o.bb) { let a = 90, b = 180, c = -90, d = -180; o.g.forEach(g => g.forEach(q => { a = Math.min(a, q[0]); c = Math.max(c, q[0]); b = Math.min(b, q[1]); d = Math.max(d, q[1]); })); o.bb = [a, b, c, d]; }
+      if (ll.lat < o.bb[0] - pad || ll.lat > o.bb[2] + pad || ll.lng < o.bb[1] - 2 * pad || ll.lng > o.bb[3] + 2 * pad) continue;
+      for (const g of o.g) {
+        let prev = null;
+        for (const q of g) {
+          const pt = map.latLngToLayerPoint(q);
+          if (prev) { const d = L.LineUtil.pointToSegmentDistance(P, prev, pt); if (d < bd) { bd = d; best = o; } }
+          prev = pt;
+        }
+      }
     }
+  }
+  return best;
+}
+// Släpp rutor som ligger långt utanför bilden. De ritas upp igen direkt från telefonens minne om du går dit.
+function prune() {
+  const b = map.getBounds(), M = 2;
+  const i0 = Math.floor(b.getSouth() / DLAT) - M, i1 = Math.floor(b.getNorth() / DLAT) + M, j0 = Math.floor(b.getWest() / DLON) - M, j1 = Math.floor(b.getEast() / DLON) + M;
+  for (const id of [...tileData.keys()]) {
+    const [i, j] = id.split('_').map(Number);
+    if (i < i0 || i > i1 || j < j0 || j > j1) { unsetTile(id); if (state[id] === 'done') delete state[id]; }
   }
 }
 
@@ -365,6 +482,7 @@ async function overpass(q, ms = 30000) {
 }
 
 // Kartan delas in i rutor (ca 5 × 5 km). Varje ruta hämtas en gång och sparas i telefonen.
+const DATA_V = 2; // höjs när lagrens innehåll ändras, så att gamla sparade rutor hämtas om
 const DLAT = 0.05, DLON = 0.1, FRESH = 6 * 3600e3, KEEPMS = 30 * 864e5;
 const tileId = (i, j) => i + '_' + j;
 const tileBox = (i, j) => [i * DLAT, j * DLON, (i + 1) * DLAT, (j + 1) * DLON].map(x => x.toFixed(4)).join(',');
@@ -390,8 +508,8 @@ async function load(force) {
     const id = tileId(i, j);
     state[id] = 'loading';
     const hit = force ? null : await dbGet('tiles', id);
-    if (hit && (hit.keep || Date.now() - hit.t < KEEPMS)) {
-      draw(hit.list);
+    if (hit && hit.v === DATA_V && (hit.keep || Date.now() - hit.t < KEEPMS)) {
+      setTile(id, hit.list);
       if (Date.now() - hit.t < FRESH) { state[id] = 'done'; return; }
     }
     toFetch.push([i, j]);
@@ -407,9 +525,9 @@ async function load(force) {
       const id = tileId(i, j);
       try {
         const list = await fetchTile(i, j);
-        draw(list);
+        setTile(id, list);
         const old = await dbGet('tiles', id);
-        dbPut('tiles', id, {t:Date.now(), list, keep:!!(old && old.keep)}); // offline-sparade rutor förblir sparade
+        dbPut('tiles', id, {t:Date.now(), v:DATA_V, list, keep:!!(old && old.keep)}); // offline-sparade rutor förblir sparade
         state[id] = 'done';
       } catch (e) { failed++; delete state[id]; }
       left--;
@@ -421,8 +539,7 @@ async function load(force) {
 
 $('bUpd').onclick = async () => {
   for (const k in state) delete state[k];
-  drawn = new Set();
-  ORDER.forEach(k => groups[k].clearLayers());
+  [...tileData.keys()].forEach(unsetTile);
   load(true);
 };
 
@@ -430,7 +547,8 @@ $('bUpd').onclick = async () => {
 const measGroup = L.layerGroup().addTo(map);
 let measPts = [], measLegs = [], measBusy = false, follow = ls.get('follow') !== '0';
 // Nätverk av vägar och stigar för att hitta vägen mellan två punkter
-const net = {nodes:new Map(), adj:new Map(), good:new Set(), boxes:[]};
+const net = {nodes:new Map(), adj:new Map(), good:new Set(), grid:new Map(), boxes:[]};
+const GLA = 0.005, GLO = 0.01; // rutnät ca 550 × 540 m för att snabbt hitta närmaste punkt
 async function ensureNet(a, b) {
   const py = Math.max(0.01, Math.abs(a.lat - b.lat) * .3), px = Math.max(0.02, Math.abs(a.lng - b.lng) * .3);
   const S = Math.min(a.lat, b.lat) - py, N = Math.max(a.lat, b.lat) + py, W = Math.min(a.lng, b.lng) - px, E = Math.max(a.lng, b.lng) + px;
@@ -456,7 +574,11 @@ function addNet(d) {
   for (const el of d.elements) {
     if (el.type !== 'way' || !el.nodes || !el.geometry) continue;
     const f = wayFactor(el.tags, inRoute.has(el.id));
-    el.nodes.forEach((id, i) => { const g = el.geometry[i]; if (g) { net.nodes.set(id, [g.lat, g.lon]); if (f === 1) net.good.add(id); } });
+    el.nodes.forEach((id, i) => {
+      const g = el.geometry[i]; if (!g) return;
+      if (!net.nodes.has(id)) { const ck = Math.floor(g.lat / GLA) + ':' + Math.floor(g.lon / GLO); let arr = net.grid.get(ck); if (!arr) net.grid.set(ck, arr = []); arr.push(id); }
+      net.nodes.set(id, [g.lat, g.lon]); if (f === 1) net.good.add(id);
+    });
     for (let i = 1; i < el.nodes.length; i++) {
       const gu = el.geometry[i - 1], gv = el.geometry[i];
       if (!gu || !gv) continue;
@@ -476,20 +598,25 @@ async function ensureBox(S, W, N, E) {
   net.boxes.push([S, W, N, E]);
 }
 // Närmaste punkt i nätet. En stig/led väljs hellre än en väg om den ligger högst "pref" meter längre bort.
-function nearest(ll, pref) {
-  const kx = Math.cos(ll.lat * Math.PI / 180);
+function nearest(ll, pref, snap) {
+  const kx = Math.cos(ll.lat * Math.PI / 180), R = Math.ceil((snap + pref) / 540) + 1;
+  const ci = Math.floor(ll.lat / GLA), cj = Math.floor(ll.lng / GLO);
   let best = null, bd = Infinity, good = null, gd = Infinity;
-  for (const id of net.adj.keys()) {
-    const p = net.nodes.get(id), dy = p[0] - ll.lat, dx = (p[1] - ll.lng) * kx, d = dy * dy + dx * dx;
-    if (d < bd) { bd = d; best = id; }
-    if (d < gd && net.good.has(id)) { gd = d; good = id; }
+  for (let i = ci - R; i <= ci + R; i++) for (let j = cj - R; j <= cj + R; j++) {
+    const arr = net.grid.get(i + ':' + j); if (!arr) continue;
+    for (const id of arr) {
+      if (!net.adj.has(id)) continue;
+      const p = net.nodes.get(id), dy = p[0] - ll.lat, dx = (p[1] - ll.lng) * kx, d = dy * dy + dx * dx;
+      if (d < bd) { bd = d; best = id; }
+      if (d < gd && net.good.has(id)) { gd = d; good = id; }
+    }
   }
   if (best == null) return null;
   const dA = Math.sqrt(bd) * 111320, dG = Math.sqrt(gd) * 111320;
   return good != null && dG <= dA + pref ? {id:good, d:dG} : {id:best, d:dA};
 }
 function route(a, b, used, snap = 150, pref = 40) {
-  const sa = nearest(a, pref), sb = nearest(b, pref);
+  const sa = nearest(a, pref, snap), sb = nearest(b, pref, snap);
   if (!sa || !sb || sa.d > snap || sb.d > snap) return null;
   const dist = new Map([[sa.id, 0]]), prev = new Map(), h = [[0, sa.id]];
   const push = x => { h.push(x); let i = h.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (h[p][0] <= h[i][0]) break; [h[p], h[i]] = [h[i], h[p]]; i = p; } };
@@ -631,11 +758,17 @@ async function saveTour(share) {
     catch (e) { if (e && e.name !== 'AbortError') msg.textContent = 'Kunde inte dela – använd Spara GPX i stället.'; }
     return;
   }
+  download(file, blob);
+  const segs = [[]];
+  measLegs.forEach(l => l.p.forEach(q => { const s0 = segs[0], last = s0[s0.length - 1]; if (!last || last[0] !== q[0] || last[1] !== q[1]) s0.push([r5(q[0]), r5(q[1])]); }));
+  addTrack({id:newId(), name, type:'tur', created:Date.now(), segs, vis:true});
+  msg.textContent = `Sparad som ${file} i Hämtade filer och under Mina spår.`;
+}
+function download(file, blob) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = file;
   document.body.appendChild(a); a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 10000);
-  msg.textContent = `Sparad som ${file} i Hämtade filer.`;
 }
 
 function setMeasure(on) {
@@ -668,27 +801,19 @@ map.on('click', async e => {
   measDraw();
 });
 
-// ---------- 2. GPX-spår jämförda med OSM ----------
+// ---------- Mina spår: importerade, inspelade och planerade ----------
 const TOL = 30; // meter: så långt från en befintlig väg eller stig räknas spåret som "finns i OSM"
-const gpxTracks = [];
-$('bGpx').onclick = () => {
-  showPanel('gpx', `<div>Öppna GPX-filer från din Garmin. Delar som saknas i OSM blir <b style="color:${NEW_C}">röda</b>, delar som redan finns blir <b style="color:${OSM_C}">gröna</b>.</div>
-    <div id="gpxSum" style="margin-top:6px"></div>
-    <div class="row"><button id="gOpen">Välj filer</button><button id="gSave">Spara röda som GPX</button><button id="gClear">Ta bort spår</button><button id="gClose">Stäng</button></div>`);
-  $('gSave').onclick = exportRed;
-  gpxSummary();
-  $('gOpen').onclick = () => $('gpxIn').click();
-  $('gClear').onclick = () => { gpxTracks.length = 0; gpxGroup.clearLayers(); dbPut('misc', 'gpx', []); gpxSummary(); };
-  $('gClose').onclick = () => hidePanel('gpx');
-};
-function gpxSummary() {
-  const el = $('gpxSum'); if (!el) return;
-  if (!gpxTracks.length) { el.textContent = ''; return; }
-  let nw = 0, os = 0;
-  gpxTracks.forEach(t => t.runs.forEach(r => { const d = runLen(r.p); r.n ? nw += d : os += d; }));
-  el.innerHTML = `${gpxTracks.length} spår · <b style="color:${NEW_C}">${km(nw)} saknas i OSM</b> · <b style="color:${OSM_C}">${km(os)} finns</b>`;
-}
+const TRACK_C = {gpx:'#7a2fd0', rec:'#e8590c', tur:'#0b7285'};
+const TYPE_L = {gpx:'Importerat', rec:'Inspelat', tur:'Planerad tur'};
 const runLen = p => { let d = 0; for (let i = 1; i < p.length; i++) d += map.distance(p[i - 1], p[i]); return d; };
+let tracks = [];
+const trackLayers = new Map();
+const saveTracks = () => dbPut('misc', 'tracks', tracks);
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const trackLen = t => t.segs.reduce((a, sg) => a + runLen(sg), 0);
+const redLen = t => (t.runs || []).reduce((a, r) => a + (r.n ? runLen(r.p) : 0), 0);
+const fmtDate = ms => new Date(ms).toLocaleDateString('sv-SE', {day:'numeric', month:'short', year:'numeric'});
+const fileName = n => (n.replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim().replace(/ /g, '-') || 'spar') + '.gpx';
 
 function parseGpx(text) {
   const x = new DOMParser().parseFromString(text, 'application/xml');
@@ -705,21 +830,44 @@ function parseGpx(text) {
   return {name: name ? name.textContent : '', segs};
 }
 
-// De röda bitarna (minst 40 m, kortare är oftast GPS-brus) som en egen GPX-fil
-async function exportRed() {
-  const red = [];
-  gpxTracks.forEach(t => t.runs.forEach(r => { if (r.n && runLen(r.p) >= 40) red.push({name:t.name, p:r.p}); }));
-  if (!red.length) { $('gpxSum').textContent = gpxTracks.length ? 'Inga röda bitar att spara.' : 'Öppna ett spår först.'; return; }
+function gpxXml(trks) {
   const iso = ms => new Date(ms).toISOString();
-  const trk = red.map((r, i) => `<trk><name>${esc(`Saknas ${i + 1} – ${r.name} (${km(runLen(r.p))})`)}</name><trkseg>${r.p.map(q => `<trkpt lat="${q[0]}" lon="${q[1]}">${q[2] ? `<time>${iso(q[2])}</time>` : ''}</trkpt>`).join('')}</trkseg></trk>`).join('\n');
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Stigkarta" xmlns="http://www.topografix.com/GPX/1/1">\n${trk}\n</gpx>\n`;
-  const d = new Date(), name = `saknas-i-osm-${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}.gpx`;
-  const blob = new Blob([xml], {type:'application/gpx+xml'});
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob); a.download = name;
-  document.body.appendChild(a); a.click();
-  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 10000);
-  $('gpxSum').innerHTML = `Sparade <b>${red.length} röda bitar</b> i ${esc(name)} (Hämtade filer).`;
+  const body = trks.map(t => `<trk><name>${esc(t.name)}</name>${t.segs.map(sg => `<trkseg>\n${sg.map(q => `<trkpt lat="${q[0]}" lon="${q[1]}">${q[2] ? `<time>${iso(q[2])}</time>` : ''}</trkpt>`).join('\n')}\n</trkseg>`).join('')}</trk>`).join('\n');
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Stigkartan" xmlns="http://www.topografix.com/GPX/1/1">\n${body}\n</gpx>\n`;
+}
+
+// Förenklad kopia av ett spår för visning (tar bort punkter som inte syns, ca 1,5 m)
+const simpCache = new WeakMap();
+function simp(pts) {
+  if (pts.length < 50) return pts;
+  let r = simpCache.get(pts);
+  if (!r) {
+    const P = pts.map(q => map.project([q[0], q[1]], 17));
+    r = L.LineUtil.simplify(P, 2.5).map(p => map.unproject(p, 17));
+    simpCache.set(pts, r);
+  }
+  return r;
+}
+function removeTrackLayer(id) { const g = trackLayers.get(id); if (g) { gpxGroup.removeLayer(g); trackLayers.delete(id); } }
+function drawTrack(t) {
+  removeTrackLayer(t.id);
+  if (!t.vis) return;
+  const g = L.layerGroup(), len = trackLen(t);
+  const pop = extra => () => `<b>${esc(t.name)}</b><br>${TYPE_L[t.type]} · ${km(len)} · ${fmtDate(t.created)}${extra ? '<br>' + extra : ''}`;
+  if (t.runs) t.runs.forEach(r => tapPopup(L.polyline(simp(r.p), {renderer, smoothFactor:2, color:r.n ? NEW_C : OSM_C, weight:r.n ? 5 : 4, opacity:.75, lineCap:'round'}), pop(`${r.n ? 'Saknas i OSM' : 'Finns i OSM'}: ${km(runLen(r.p))}`)).addTo(g));
+  else t.segs.forEach(sg => tapPopup(L.polyline(simp(sg), {renderer, smoothFactor:2, color:TRACK_C[t.type] || TRACK_C.gpx, weight:4, opacity:.8, lineCap:'round'}), pop()).addTo(g));
+  g.addTo(gpxGroup);
+  if (map.hasLayer(gpxGroup)) g.eachLayer(l => l.bringToBack()); // under lederna
+  trackLayers.set(t.id, g);
+}
+function addTrack(t) {
+  tracks.unshift(t); saveTracks(); drawTrack(t);
+  if (!map.hasLayer(gpxGroup)) gpxGroup.addTo(map);
+  if (panelOwner === 'tracks') tracksPanel();
+}
+function fitTrack(t) {
+  const pts = t.segs.flat();
+  if (pts.length) map.fitBounds(L.latLngBounds(pts.map(q => [q[0], q[1]])), {paddingTopLeft:[60, 30], paddingBottomRight:[20, panel.hidden ? 30 : panel.offsetHeight + 40], maxZoom:16});
 }
 
 // Rutnät med alla väg- och stigsegment, för snabb avståndskontroll
@@ -749,34 +897,16 @@ function nearOsm(ix, p) {
   return false;
 }
 
-function drawGpx(t) {
-  t.runs.forEach(r => {
-    const d = runLen(r.p);
-    tapPopup(L.polyline(r.p, {renderer, color:r.n ? NEW_C : OSM_C, weight:r.n ? 5 : 4, opacity:.75, lineCap:'round'}),
-      () => `<b>${esc(t.name || 'GPX-spår')}</b><br>${r.n ? 'Saknas i OSM' : 'Finns i OSM'} · ${km(d)}`).addTo(gpxGroup).bringToBack(); // under lederna
-  });
-}
-
-$('gpxIn').addEventListener('change', async e => {
-  const files = [...e.target.files]; e.target.value = '';
-  if (!files.length) return;
-  const parsed = [];
-  for (const f of files) {
-    try { const g = parseGpx(await f.text()); if (g.segs.length) parsed.push({name:g.name || f.name.replace(/\.gpx$/i, ''), segs:g.segs}); } catch (err) {}
-  }
-  if (!parsed.length) { say('Hittade inga spår i filerna.'); return; }
+// Jämför ett eller flera spår med alla vägar och stigar i OSM (en hämtning för alla)
+async function compareTracks(list) {
   let s0 = 90, w0 = 180, n0 = -90, e0 = -180;
-  parsed.forEach(p => p.segs.forEach(sg => sg.forEach(q => { s0 = Math.min(s0, q[0]); n0 = Math.max(n0, q[0]); w0 = Math.min(w0, q[1]); e0 = Math.max(e0, q[1]); })));
+  list.forEach(t => t.segs.forEach(sg => sg.forEach(q => { s0 = Math.min(s0, q[0]); n0 = Math.max(n0, q[0]); w0 = Math.min(w0, q[1]); e0 = Math.max(e0, q[1]); })));
   const box = [s0 - .002, w0 - .004, n0 + .002, e0 + .004];
-  map.fitBounds([[box[0], box[1]], [box[2], box[3]]]);
-  say('Jämför spåren med alla vägar och stigar i OSM…');
-  let data;
-  try { data = await overpass(`[out:json][timeout:120][bbox:${box.map(x => x.toFixed(4)).join(',')}];(way[highway];way["piste:type"];);out geom qt;`, 120000); }
-  catch (err) { say('Kunde inte hämta OSM-data för jämförelsen. Försök igen när du har täckning.'); return; }
+  const data = await overpass(`[out:json][timeout:120][bbox:${box.map(x => x.toFixed(4)).join(',')}];(way[highway];way["piste:type"];way[snowmobile];);out geom qt;`, 120000);
   const ix = buildIndex(data.elements.filter(x => x.geometry).map(x => line(x.geometry)));
-  for (const p of parsed) {
+  for (const t of list) {
     const runs = [];
-    for (const seg of p.segs) {
+    for (const seg of t.segs) {
       const flag = seg.map(pt => !nearOsm(ix, pt));
       // jämna ut enstaka GPS-hopp: en punkt tar majoriteten av sina grannar
       const sm = flag.map((f, i) => { let n = 0, c = 0; for (let k = i - 2; k <= i + 2; k++) if (k >= 0 && k < flag.length) { c++; if (flag[k]) n++; } return n * 2 > c; });
@@ -786,15 +916,186 @@ $('gpxIn').addEventListener('change', async e => {
         cur.p.push(pt);
       });
     }
-    const t = {name:p.name, runs:runs.filter(r => r.p.length > 1).map(r => ({n:r.n, p:r.p.map(q => q.length > 2 ? [r5(q[0]), r5(q[1]), q[2]] : [r5(q[0]), r5(q[1])])}))};
-    gpxTracks.push(t); drawGpx(t);
+    t.runs = runs.filter(r => r.p.length > 1);
   }
-  dbPut('misc', 'gpx', gpxTracks);
+}
+
+// De röda bitarna (minst 40 m, kortare är oftast GPS-brus) från alla visade spår, som en egen GPX-fil
+function exportRed() {
+  const red = [];
+  tracks.filter(t => t.vis && t.runs).forEach(t => t.runs.forEach(r => { if (r.n && runLen(r.p) >= 40) red.push({name:t.name, p:r.p}); }));
+  if (!red.length) return tracksPanel('Inga röda bitar bland de visade spåren. Tryck "Jämför med OSM" på ett spår först.');
+  const name = `saknas-i-osm-${today()}.gpx`;
+  download(name, new Blob([gpxXml(red.map((r, i) => ({name:`Saknas ${i + 1} – ${r.name} (${km(runLen(r.p))})`, segs:[r.p]})))], {type:'application/gpx+xml'}));
+  tracksPanel(`Sparade <b>${red.length} röda bitar</b> i ${esc(name)} (Hämtade filer).`);
+}
+
+function tracksPanel(msg) {
+  const rows = tracks.map(t => `<div class="trk" data-id="${esc(t.id)}">
+      <label><input type="checkbox" class="tv" ${t.vis ? 'checked' : ''}><span><b>${esc(t.name)}</b>
+        <small><span style="color:${t.runs ? NEW_C : TRACK_C[t.type]}">■</span> ${TYPE_L[t.type]} · ${km(trackLen(t))} · ${fmtDate(t.created)}${t.runs ? ` · <span style="color:${NEW_C}">${km(redLen(t))} saknas i OSM</span>` : ''}</small></span></label>
+      <div class="acts"><button data-a="zoom">Visa</button><button data-a="cmp">${t.runs ? 'Ta bort jämförelse' : 'Jämför med OSM'}</button><button data-a="gpx">GPX</button><button data-a="del">Ta bort</button></div>
+    </div>`).join('');
+  const allVis = tracks.length && tracks.every(t => t.vis);
+  showPanel('tracks', `<div class="row" style="margin-top:0"><button id="tImp">Importera GPX</button><button id="tRec">Spela in</button>${tracks.length ? `<button id="tAll">${allVis ? 'Dölj alla' : 'Visa alla'}</button>` : ''}</div>
+    <div id="tMsg" style="margin-top:6px">${msg || ''}</div>
+    <div class="tl">${rows || '<p style="color:#555">Inga spår än. Importera GPX-filer från din Garmin, spela in ett spår eller spara en planerad tur från Mät.</p>'}</div>
+    <div class="row"><button id="tRed">Spara röda som GPX</button><button id="tClose">Stäng</button></div>`);
+  $('tImp').onclick = () => $('gpxIn').click();
+  $('tRec').onclick = () => rec ? recPanel() : startRec();
+  if ($('tAll')) $('tAll').onclick = () => { tracks.forEach(t => { t.vis = !allVis; drawTrack(t); }); saveTracks(); tracksPanel(); };
+  $('tRed').onclick = exportRed;
+  $('tClose').onclick = () => hidePanel('tracks');
+  panel.querySelectorAll('.trk').forEach(el => {
+    const t = tracks.find(x => x.id === el.dataset.id); if (!t) return;
+    el.querySelector('.tv').onchange = e => { t.vis = e.target.checked; drawTrack(t); saveTracks(); if (t.vis && !map.hasLayer(gpxGroup)) gpxGroup.addTo(map); };
+    el.querySelectorAll('.acts button').forEach(b => b.onclick = async () => {
+      const act = b.dataset.a;
+      if (act === 'zoom') { if (!t.vis) { t.vis = true; drawTrack(t); saveTracks(); el.querySelector('.tv').checked = true; } if (!map.hasLayer(gpxGroup)) gpxGroup.addTo(map); fitTrack(t); }
+      if (act === 'gpx') download(fileName(t.name), new Blob([gpxXml([t])], {type:'application/gpx+xml'}));
+      if (act === 'cmp') {
+        if (t.runs) { delete t.runs; saveTracks(); drawTrack(t); return tracksPanel(); }
+        b.textContent = 'Jämför…'; b.disabled = true;
+        try { await compareTracks([t]); t.vis = true; saveTracks(); drawTrack(t); tracksPanel(); }
+        catch (e) { tracksPanel('Kunde inte hämta OSM-data för jämförelsen. Försök igen när du har täckning.'); }
+      }
+      if (act === 'del') {
+        if (b.dataset.sure) { tracks = tracks.filter(x => x !== t); removeTrackLayer(t.id); saveTracks(); tracksPanel(); }
+        else { b.dataset.sure = 1; b.textContent = 'Säker? Tryck igen'; b.style.background = '#ffe3e3'; }
+      }
+    });
+  });
+}
+$('bTracks').onclick = () => tracksPanel();
+
+$('gpxIn').addEventListener('change', async e => {
+  const files = [...e.target.files]; e.target.value = '';
+  if (!files.length) return;
+  const added = [];
+  for (const f of files) {
+    try {
+      const g = parseGpx(await f.text());
+      if (!g.segs.length) continue;
+      const t0 = g.segs[0][0][2];
+      added.push({id:newId(), name:g.name || f.name.replace(/\.gpx$/i, ''), type:'gpx', created:isFinite(t0) ? t0 : Date.now(), segs:g.segs.map(sg => sg.map(q => q.length > 2 ? [r5(q[0]), r5(q[1]), q[2]] : [r5(q[0]), r5(q[1])])), vis:true});
+    } catch (err) {}
+  }
+  if (!added.length) return tracksPanel('Hittade inga spår i filerna.');
+  let note = '';
+  tracksPanel('Jämför spåren med OSM…');
+  try { await compareTracks(added); } catch (err) { note = 'Spåren är sparade, men jämförelsen med OSM gick inte (ingen kontakt med servern). Tryck "Jämför med OSM" senare.'; }
+  added.reverse().forEach(t => { tracks.unshift(t); drawTrack(t); });
+  saveTracks();
   if (!map.hasLayer(gpxGroup)) gpxGroup.addTo(map);
-  say('');
-  if (panelOwner === 'gpx') gpxSummary(); else $('bGpx').onclick();
+  tracksPanel(note || `${added.length} spår importerade. Röda delar saknas i OSM, gröna finns.`);
+  fitTrack({segs:added.flatMap(t => t.segs)});
 });
-dbGet('misc', 'gpx').then(list => { if (list && list.length) { list.forEach(t => { gpxTracks.push(t); drawGpx(t); }); } });
+
+// Läs in sparade spår (och flytta över spår från äldre versioner)
+(async () => {
+  tracks = (await dbGet('misc', 'tracks')) || [];
+  const old = await dbGet('misc', 'gpx');
+  if (old && old.length) {
+    old.forEach(o => {
+      const sg = [];
+      (o.runs || []).forEach(r => r.p.forEach(q => { const l = sg[sg.length - 1]; if (!l || l[0] !== q[0] || l[1] !== q[1]) sg.push(q); }));
+      if (sg.length > 1) tracks.push({id:newId(), name:o.name || 'GPX-spår', type:'gpx', created:Date.now(), segs:[sg], runs:o.runs, vis:true});
+    });
+    saveTracks(); dbPut('misc', 'gpx', []);
+  }
+  tracks.forEach(drawTrack);
+  const r = await dbGet('misc', 'rec');
+  if (r && r.segs) { rec = r; rec.paused = true; recPill(); recPanel('Du har en inspelning som inte avslutades. Tryck Fortsätt för att spela in vidare, eller avsluta och spara.'); }
+})();
+
+// ---------- Spela in spår ----------
+let rec = null, recTimer = null, wl = null;
+const recLine = L.layerGroup().addTo(map);
+const recLen = () => rec ? rec.segs.reduce((a, sg) => a + runLen(sg), 0) : 0;
+const recMs = () => rec ? rec.segs.reduce((a, sg) => a + (sg.length > 1 && sg[sg.length - 1][2] && sg[0][2] ? sg[sg.length - 1][2] - sg[0][2] : 0), 0) : 0;
+const hms = ms => { const t = Math.round(ms / 1000), h = t / 3600 | 0, m = (t % 3600) / 60 | 0, sec = t % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(sec).padStart(2, '0'); };
+const saveRec = () => { if (rec) dbPut('misc', 'rec', {id:rec.id, name:rec.name, start:rec.start, segs:rec.segs, paused:rec.paused}); };
+let recPolys = [];
+const recStyle = {renderer, color:'#c92a2a', weight:5, opacity:.9, lineCap:'round', interactive:false};
+function recDraw() {
+  recLine.clearLayers(); recPolys = [];
+  if (rec) rec.segs.forEach(sg => recPolys.push(L.polyline(sg, recStyle).addTo(recLine)));
+}
+// Ny punkt läggs till på linjen i stället för att hela spåret ritas om
+function recAdd(q) {
+  const i = rec.segs.length - 1;
+  if (!recPolys[i]) recPolys[i] = L.polyline([], recStyle).addTo(recLine);
+  recPolys[i].addLatLng(q);
+}
+function recPill() {
+  const pill = $('recPill');
+  if (!rec) { pill.hidden = true; return; }
+  pill.hidden = false;
+  pill.textContent = `${rec.paused ? '❚❚' : '●'} ${km(recLen())} · ${hms(recMs())}`;
+}
+async function wakeOn() { try { if ('wakeLock' in navigator && rec && !rec.paused && document.visibilityState === 'visible') wl = await navigator.wakeLock.request('screen'); } catch (e) {} }
+function wakeOff() { try { if (wl) wl.release(); } catch (e) {} wl = null; }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') wakeOn(); });
+function onRecPos(p) {
+  const c = p.coords, ll = L.latLng(c.latitude, c.longitude);
+  showMe(ll, c.accuracy);
+  if (!rec || rec.paused || c.accuracy > 35) return;
+  const sg = rec.segs[rec.segs.length - 1], last = sg[sg.length - 1];
+  if (last && map.distance([last[0], last[1]], ll) < 5) return;
+  const q = [r5(ll.lat), r5(ll.lng), p.timestamp || Date.now()];
+  sg.push(q);
+  recAdd(q); recPill(); recUpdate();
+  if (sg.length % 5 === 0) saveRec();
+}
+function watchOn() {
+  if (rec.watch == null) rec.watch = navigator.geolocation.watchPosition(onRecPos, err => { if ($('rMsg')) $('rMsg').textContent = 'Ingen GPS-position: ' + err.message; }, {enableHighAccuracy:true, maximumAge:0, timeout:30000});
+}
+function watchOff() { if (rec && rec.watch != null) { navigator.geolocation.clearWatch(rec.watch); rec.watch = null; } }
+function startRec() {
+  if (!navigator.geolocation) return say('Telefonen kan inte ge position här.');
+  const d = new Date();
+  rec = {id:newId(), name:`Inspelning ${d.toLocaleDateString('sv-SE', {day:'numeric', month:'short'})} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`, start:Date.now(), segs:[[]], paused:false};
+  watchOn(); wakeOn(); saveRec(); recDraw(); recPill();
+  clearInterval(recTimer); recTimer = setInterval(() => { recPill(); recUpdate(); }, 1000);
+  recPanel();
+}
+function recUpdate() {
+  if (panelOwner !== 'rec' || !rec) return;
+  $('rDist').textContent = km(recLen()); $('rTime').textContent = hms(recMs());
+}
+function recPanel(msg) {
+  if (!rec) return;
+  showPanel('rec', `<div><b class="big" id="rDist">${km(recLen())}</b> · <span id="rTime">${hms(recMs())}</span> ${rec.paused ? '· <b>Pausad</b>' : '· <span style="color:#c92a2a">● Spelar in</span>'}</div>
+    <div id="rMsg" style="font-size:13px;color:#555;margin-top:4px">${msg || 'Låt skärmen vara tänd och appen öppen. Om du byter app eller låser telefonen kan inspelningen stanna.'}</div>
+    <div class="row"><input id="rName" value="${esc(rec.name)}" placeholder="Namn på spåret"></div>
+    <div class="row"><button id="rPause">${rec.paused ? 'Fortsätt' : 'Pausa'}</button><button id="rStop">Avsluta och spara</button><button id="rDrop">Släng</button><button id="rHide">Dölj</button></div>`);
+  $('rName').oninput = e => { rec.name = e.target.value; saveRec(); };
+  $('rPause').onclick = () => {
+    rec.paused = !rec.paused;
+    if (rec.paused) { watchOff(); wakeOff(); }
+    else { if (rec.segs[rec.segs.length - 1].length) rec.segs.push([]); watchOn(); wakeOn(); clearInterval(recTimer); recTimer = setInterval(() => { recPill(); recUpdate(); }, 1000); }
+    saveRec(); recPill(); recPanel();
+  };
+  $('rStop').onclick = () => {
+    const segs = rec.segs.filter(sg => sg.length > 1), name = (rec.name || '').trim() || 'Inspelning';
+    endRec();
+    if (!segs.length) return tracksPanel('Inspelningen var för kort för att sparas.');
+    addTrack({id:newId(), name, type:'rec', created:segs[0][0][2] || Date.now(), segs, vis:true});
+    tracksPanel('Spåret är sparat. Tryck GPX för att få det som fil, eller Jämför med OSM.');
+  };
+  $('rDrop').onclick = e => {
+    const b = e.target;
+    if (b.dataset.sure) { endRec(); hidePanel('rec'); }
+    else { b.dataset.sure = 1; b.textContent = 'Säker? Tryck igen'; b.style.background = '#ffe3e3'; }
+  };
+  $('rHide').onclick = () => hidePanel('rec');
+}
+function endRec() {
+  watchOff(); wakeOff(); clearInterval(recTimer);
+  rec = null; dbPut('misc', 'rec', null); recDraw(); recPill();
+}
+$('bRec').onclick = () => rec ? recPanel() : startRec();
+$('recPill').onclick = () => recPanel();
 
 // ---------- 3. Mina ändringar i OSM ----------
 const AREA = '60.95,12.85,62.35,14.75'; // Älvdalens kommun med marginal
@@ -913,7 +1214,7 @@ async function saveArea(b) {
   const worker = async () => {
     while (queue.length) {
       const [i, j] = queue.shift(), id = tileId(i, j);
-      try { const list = await fetchTile(i, j); await dbPut('tiles', id, {t:Date.now(), list, keep:true}); draw(list); state[id] = 'done'; }
+      try { const list = await fetchTile(i, j); await dbPut('tiles', id, {t:Date.now(), v:DATA_V, list, keep:true}); if (tileData.has(id)) setTile(id, list); }
       catch (e) { failed++; }
       done++; show();
     }
@@ -925,10 +1226,15 @@ async function saveArea(b) {
 }
 
 let timer;
-map.on('moveend', () => { clearTimeout(timer); timer = setTimeout(() => load(false), 250); });
+map.on('moveend', () => { clearTimeout(timer); timer = setTimeout(() => { prune(); load(false); }, 250); });
 load(false);
 
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js', {updateViaCache:'none'}).then(r => r.update()).catch(() => {});
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  const had = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !reloaded) { reloaded = true; location.reload(); } });
+  navigator.serviceWorker.register('sw.js', {updateViaCache:'none'}).then(r => r.update()).catch(() => {});
+}
 }
 </script>
 </body>

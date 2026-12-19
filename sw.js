@@ -1,5 +1,5 @@
 // Sparar appen och kartrutor du har tittat på, så att den startar även utan täckning
-const APP = 'stigkarta-app-v14', TILES = 'stigkarta-rutor-v1', MAX_TILES = 6000;
+const APP = 'stigkarta-app-v17', TILES = 'stigkarta-rutor-v1', MAX_TILES = 6000;
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js'];
