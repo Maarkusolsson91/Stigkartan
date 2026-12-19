@@ -61,8 +61,8 @@ const ORDER = ['track','path','ski','sno'];
 const LABEL = {track:'Skogsbilväg', path:'Stig', ski:'Skidspår', sno:'Skoterled'};
 const NEW_C = '#e8141e', OSM_C = '#14a03c', MINE_C = '#ff8a00';
 
-const map = L.map('map', {preferCanvas:true, zoomSnap:0, zoomDelta:0.5, wheelPxPerZoomLevel:120, bounceAtZoomLimits:false}).setView([61.227,14.04], 13);
-const renderer = L.canvas({padding:0.5, tolerance:8}); // tolerance: lättare att träffa tunna linjer med fingret
+const renderer = L.canvas({padding:0.5, tolerance:8}); // ett gemensamt ritlager; tolerance gör tunna linjer lättare att träffa med fingret
+const map = L.map('map', {renderer, preferCanvas:true, zoomSnap:0, zoomDelta:0.5, wheelPxPerZoomLevel:120, bounceAtZoomLimits:false}).setView([61.227,14.04], 13);
 const base = {
   'OSM standard': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, className:'basemap', attribution:'© OpenStreetMap-bidragsgivare'}),
   'OpenTopoMap': L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {maxZoom:17, className:'basemap', attribution:'© OpenStreetMap, SRTM | © OpenTopoMap'}),
@@ -72,9 +72,6 @@ base['OSM standard'].addTo(map);
 
 // Lager som ligger under linjerna
 map.createPane('cont'); map.getPane('cont').style.zIndex = 250; map.getPane('cont').style.pointerEvents = 'none';
-map.createPane('mine'); map.getPane('mine').style.zIndex = 390;
-const mineRenderer = L.canvas({pane:'mine', padding:0.5});
-const gpxRenderer = L.canvas({pane:'mine', padding:0.5, tolerance:8});
 
 const groups = {}, overlays = {};
 ORDER.forEach(k => {
@@ -200,7 +197,7 @@ overlays['Tona ner bakgrundskartan'] = dimLayer;
 L.control.layers(base, overlays, {collapsed: window.innerWidth < 700, position:'topright'}).addTo(map);
 
 L.control.scale({imperial:false}).addTo(map);
-const VERSION = 'v11';
+const VERSION = 'v12';
 map.attributionControl.setPrefix('Stigkarta ' + VERSION);
 
 const $ = id => document.getElementById(id);
@@ -213,7 +210,9 @@ const ls = {get:k => { try { return localStorage.getItem(k); } catch (e) { retur
 const panel = $('panel');
 L.DomEvent.disableClickPropagation(panel);
 let panelOwner = null;
-function showPanel(owner, html) { panelOwner = owner; panel.innerHTML = html; panel.hidden = false; }
+function showPanel(owner, html) {
+  if (owner !== 'meas' && owner !== 'round' && measuring) setMeasure(false);
+  panelOwner = owner; panel.innerHTML = html; panel.hidden = false; }
 function hidePanel(owner) { if (!owner || panelOwner === owner) { panel.hidden = true; panelOwner = null; } }
 
 // ---------- Knappar ----------
@@ -752,8 +751,8 @@ function nearOsm(ix, p) {
 function drawGpx(t) {
   t.runs.forEach(r => {
     const d = runLen(r.p);
-    tapPopup(L.polyline(r.p, {renderer:gpxRenderer, color:r.n ? NEW_C : OSM_C, weight:r.n ? 5 : 4, opacity:.75, lineCap:'round'}),
-      () => `<b>${esc(t.name || 'GPX-spår')}</b><br>${r.n ? 'Saknas i OSM' : 'Finns i OSM'} · ${km(d)}`).addTo(gpxGroup);
+    tapPopup(L.polyline(r.p, {renderer, color:r.n ? NEW_C : OSM_C, weight:r.n ? 5 : 4, opacity:.75, lineCap:'round'}),
+      () => `<b>${esc(t.name || 'GPX-spår')}</b><br>${r.n ? 'Saknas i OSM' : 'Finns i OSM'} · ${km(d)}`).addTo(gpxGroup).bringToBack(); // under lederna
   });
 }
 
@@ -825,8 +824,8 @@ async function loadMine(user) {
     const g = line(el.geometry); all.push(...g); n++;
     tot += runLen(g);
     const tg = {}; KEEP.forEach(x => { if (el.tags && el.tags[x] != null) tg[x] = el.tags[x]; });
-    tapPopup(L.polyline(g, {renderer:mineRenderer, color:MINE_C, weight:8, opacity:.55, lineCap:'round'}),
-      () => popupHtml('way/' + el.id, tg, (el.tags && el.tags.name) || 'Din ändring')).addTo(mineGroup);
+    tapPopup(L.polyline(g, {renderer, color:MINE_C, weight:8, opacity:.55, lineCap:'round'}),
+      () => popupHtml('way/' + el.id, tg, (el.tags && el.tags.name) || 'Din ändring')).addTo(mineGroup).bringToBack();
   }
   if (!map.hasLayer(mineGroup)) mineGroup.addTo(map);
   if (!n) { sum.textContent = `Hittade inget för "${user}". Kontrollera stavningen – det ska vara exakt som i OSM.`; return; }
