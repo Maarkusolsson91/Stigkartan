@@ -14,92 +14,93 @@
 <style>
 :root{--acc:#d4461a;--acc2:#b93a12;--ink:#1d1d1b;--mut:#6b6a66;--line:#e2e0da;--bg:#fbfaf8;--btn:#fff;--pill:#efeee9}
 html,body,#map{margin:0;height:100%}
-body{font:15px/1.4 'IBM Plex Sans',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--ink)}
+body{font:14px/1.4 'IBM Plex Sans',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--ink)}
 #map.dim .basemap{filter:grayscale(.85) brightness(1.08) contrast(.85)}
 svg.i{width:20px;height:20px;flex:none}
 button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .mono{font-family:'IBM Plex Mono',ui-monospace,monospace;font-weight:500}
 /* Övre raden */
-#top{position:absolute;top:10px;left:10px;right:10px;z-index:1000;display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;pointer-events:none}
+#top{position:absolute;top:8px;left:8px;right:8px;z-index:1000;display:flex;gap:6px;align-items:flex-start;flex-wrap:nowrap;pointer-events:none}
 #top>*{pointer-events:auto}
-.pill{display:flex;align-items:center;gap:8px;height:46px;padding:0 12px;border:0;border-radius:12px;background:var(--pill);box-shadow:0 2px 6px #0002;font-weight:500;font-size:15px;white-space:nowrap}
-.pill svg.i,.seg svg.i{width:18px;height:18px}
-.seg{margin-left:auto;display:flex;background:#fff;border-radius:12px;padding:3px;box-shadow:0 2px 6px #0002}
-.seg button{display:flex;align-items:center;gap:5px;height:40px;padding:0 9px;border:0;border-radius:9px;background:none;font-weight:500;font-size:15px;color:var(--mut);white-space:nowrap}
+.pill{display:flex;align-items:center;gap:6px;height:38px;padding:0 10px;border:0;border-radius:10px;background:var(--pill);box-shadow:0 2px 6px #0002;font-weight:500;font-size:13.5px;white-space:nowrap;flex:none}
+.pill svg.i,.seg svg.i{width:16px;height:16px}
+.seg{margin-left:auto;display:flex;background:#fff;border-radius:10px;padding:2px;box-shadow:0 2px 6px #0002;flex:none}
+.seg button{display:flex;align-items:center;justify-content:center;gap:4px;height:34px;padding:0 8px;border:0;border-radius:8px;background:none;font-weight:500;font-size:13.5px;color:var(--mut);white-space:nowrap}
+#bMap{width:84px}
 .seg button.on{background:var(--acc);color:#fff}
 /* Runda knappar till höger */
-#fabs{position:absolute;right:12px;top:72px;z-index:999;display:flex;flex-direction:column;gap:12px}
-.fab{width:54px;height:54px;border-radius:50%;border:0;background:#fff;box-shadow:0 2px 8px #0003;display:grid;place-items:center;color:var(--ink)}
+#fabs{position:absolute;right:10px;top:58px;z-index:999;display:flex;flex-direction:column;gap:10px}
+.fab{width:44px;height:44px;border-radius:50%;border:0;background:#fff;box-shadow:0 2px 8px #0003;display:grid;place-items:center;color:var(--ink)}
 .fab.on{background:var(--acc);color:#fff}
-.fab .dot{width:22px;height:22px;border-radius:50%;background:#e0141e;transition:border-radius .2s}
-.fab.rec.on{background:#fff}.fab.rec.on .dot{border-radius:4px;width:18px;height:18px;animation:pulse 1.4s infinite}
+.fab .dot{width:18px;height:18px;border-radius:50%;background:#e0141e;transition:border-radius .2s}
+.fab.rec.on{background:#fff}.fab.rec.on .dot{border-radius:4px;width:15px;height:15px;animation:pulse 1.4s infinite}
 @keyframes pulse{50%{opacity:.4}}
 .leaflet-bar{border:0!important;box-shadow:0 2px 8px #0003!important;border-radius:12px!important;overflow:hidden}
-.leaflet-bar a{width:46px!important;height:46px!important;line-height:46px!important;font-size:24px!important;color:var(--ink)!important}
+.leaflet-bar a{width:40px!important;height:40px!important;line-height:40px!important;font-size:20px!important;color:var(--ink)!important}
 /* Status och inspelning */
-#status{position:absolute;left:10px;bottom:34px;z-index:1000;background:#fff;padding:8px 12px;border-radius:10px;box-shadow:0 2px 6px #0002;max-width:70vw;font-size:14px}
+#status{position:absolute;left:8px;bottom:30px;z-index:1000;background:#fff;padding:6px 10px;border-radius:9px;box-shadow:0 2px 6px #0002;max-width:70vw;font-size:12.5px}
 #status:empty{display:none}
-#recPill{position:absolute;top:70px;left:50%;transform:translateX(-50%);z-index:1002;background:#e0141e;color:#fff;border:0;border-radius:24px;padding:0 16px;min-height:40px;font:500 15px 'IBM Plex Mono',monospace;box-shadow:0 2px 8px #0004}
+#recPill{position:absolute;top:54px;left:50%;transform:translateX(-50%);z-index:1002;background:#e0141e;color:#fff;border:0;border-radius:24px;padding:0 16px;min-height:34px;font:500 13px 'IBM Plex Mono',monospace;box-shadow:0 2px 8px #0004}
 #recPill[hidden]{display:none}
 /* Knappar i paneler och meny */
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:10px;background:var(--btn);font-weight:500;font-size:15px;box-shadow:0 1px 2px #0001}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:38px;padding:0 12px;border:1px solid var(--line);border-radius:9px;background:var(--btn);font-weight:500;font-size:13.5px;box-shadow:0 1px 2px #0001}
 .btn.primary{background:var(--acc);border-color:var(--acc);color:#fff}
 .btn.wide{width:100%}
 .btn:disabled{opacity:.5}
 /* Panel längst ner (verktyg) */
-#panel{position:absolute;left:8px;right:8px;bottom:8px;margin:0 auto;max-width:460px;z-index:1001;background:var(--bg);padding:14px;border-radius:16px;box-shadow:0 4px 20px #0004;max-height:70vh;overflow:auto}
+#panel{position:absolute;left:8px;right:8px;bottom:8px;margin:0 auto;max-width:420px;z-index:1001;background:var(--bg);padding:12px;border-radius:14px;font-size:14px;box-shadow:0 4px 20px #0004;max-height:70vh;overflow:auto}
 #panel[hidden]{display:none}
 #panel .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
-#panel button:not(.res):not(.tgl){display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:10px;background:var(--btn);font-weight:500;font-size:15px;box-shadow:0 1px 2px #0001}
+#panel button:not(.res):not(.tgl){display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:38px;padding:0 12px;border:1px solid var(--line);border-radius:9px;background:var(--btn);font-weight:500;font-size:13.5px;box-shadow:0 1px 2px #0001}
 #panel :is(#rGo,#mSave,#rStop,#mGo,#oView,#sForm button,#mDone,#rAgain){background:var(--acc)!important;border-color:var(--acc)!important;color:#fff}
-#panel input{font:inherit;font-size:16px;min-height:44px;border-radius:10px;border:1px solid var(--line);background:#fff;padding:0 12px;flex:1}
-#panel b.big{font-size:24px;font-family:'IBM Plex Mono',monospace}
+#panel input{font:inherit;font-size:16px;min-height:38px;border-radius:9px;border:1px solid var(--line);background:#fff;padding:0 12px;flex:1}
+#panel b.big{font-size:20px;font-family:'IBM Plex Mono',monospace}
 #panel label{display:flex;align-items:center;gap:10px;margin-top:10px}
-input[type=checkbox],#panel input[type=checkbox]{flex:none;min-height:0!important;width:20px;height:20px;accent-color:var(--acc);margin:0;padding:0}
+input[type=checkbox],#panel input[type=checkbox]{flex:none;min-height:0!important;width:17px;height:17px;accent-color:var(--acc);margin:0;padding:0}
 .res{display:block;width:100%;text-align:left;margin-top:6px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#fff}
 .res small{display:block;color:var(--mut)}
 .ph{display:flex;align-items:center;justify-content:space-between;margin:-2px 0 6px}
-.ph h2{margin:0;font:700 22px 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.3px}
-.x{border:0;background:none;width:40px;height:40px;display:grid;place-items:center;border-radius:8px}
-.lyr{display:flex;align-items:center;gap:12px;padding:12px 2px;border-bottom:1px solid var(--line);margin:0!important}
+.ph h2{margin:0;font:700 19px 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.3px}
+.x{border:0;background:none;width:34px;height:34px;display:grid;place-items:center;border-radius:8px}
+.lyr{display:flex;align-items:center;gap:10px;padding:8px 2px;font-size:14px;border-bottom:1px solid var(--line);margin:0!important}
 .lyr svg{flex:none}
 /* Sidomeny */
 #scrim{position:absolute;inset:0;z-index:1999;background:#0003}
 #scrim[hidden]{display:none}
-#drawer{position:absolute;top:0;bottom:0;left:0;width:min(86vw,420px);z-index:2000;background:var(--bg);box-shadow:4px 0 24px #0003;display:flex;flex-direction:column;transform:translateX(-105%);transition:transform .22s ease}
+#drawer{position:absolute;top:0;bottom:0;left:0;width:min(82vw,360px);z-index:2000;background:var(--bg);box-shadow:4px 0 24px #0003;display:flex;flex-direction:column;transform:translateX(-105%);transition:transform .22s ease}
 #drawer.open{transform:none}
 #drawer:not(.open){pointer-events:none}
 @media (prefers-reduced-motion:reduce){#drawer{transition:none}}
-#drawer header{display:flex;align-items:center;gap:12px;padding:18px 16px 18px 20px;border-bottom:1px solid var(--line)}
-#drawer header svg{color:var(--acc);width:30px;height:30px}
-#drawer h1{margin:0;flex:1;font:700 32px/1 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.5px}
-.dact{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:16px;border-bottom:1px solid var(--line)}
-.dact .btn{min-height:50px;font-size:16px}
-.dot2{width:18px;height:18px;border-radius:50%;background:#fff}
-.tabs{display:flex;margin:12px 16px;background:#ecebe6;border-radius:12px;padding:4px}
-.tabs button{flex:1;height:44px;border:0;border-radius:9px;background:none;font-weight:500;font-size:17px;color:var(--mut)}
+#drawer header{display:flex;align-items:center;gap:10px;padding:12px 12px 12px 16px;border-bottom:1px solid var(--line)}
+#drawer header svg{color:var(--acc);width:24px;height:24px}
+#drawer h1{margin:0;flex:1;font:700 25px/1 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.5px}
+.dact{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:12px;border-bottom:1px solid var(--line)}
+.dact .btn{min-height:42px;font-size:14px}
+.dot2{width:14px;height:14px;border-radius:50%;background:#fff}
+.tabs{display:flex;margin:10px 12px;background:#ecebe6;border-radius:10px;padding:3px}
+.tabs button{flex:1;height:36px;border:0;border-radius:8px;background:none;font-weight:500;font-size:14px;color:var(--mut)}
 .tabs button.on{background:#fff;color:var(--ink);box-shadow:0 1px 3px #0002}
 .dsec{flex:1;overflow:auto;border-top:1px solid var(--line)}
 .dsec[hidden]{display:none}
-.sum{display:flex;justify-content:space-between;padding:12px 20px;background:#f3f2ee;border-bottom:1px solid var(--line);color:var(--mut)}
+.sum{display:flex;justify-content:space-between;padding:9px 16px;font-size:13px;background:#f3f2ee;border-bottom:1px solid var(--line);color:var(--mut)}
 .sum .mono{color:var(--ink)}
-.pad{padding:14px 16px 4px}
-.hint{color:var(--mut);font-size:14px;margin:8px 2px 4px}
-#dMsg:not(:empty){margin:6px 16px;padding:10px 12px;background:#fff4ec;border:1px solid #f3d3c0;border-radius:10px;font-size:14px}
-.empty{color:var(--mut);padding:16px 20px;font-size:16px}
-.trk{margin:8px 16px;padding:12px;background:#fff;border:1px solid var(--line);border-radius:12px}
+.pad{padding:10px 12px 2px}
+.hint{color:var(--mut);font-size:12.5px;margin:6px 2px 2px}
+#dMsg:not(:empty){margin:6px 12px;padding:8px 10px;background:#fff4ec;border:1px solid #f3d3c0;border-radius:9px;font-size:13px}
+.empty{color:var(--mut);padding:12px 16px;font-size:14px}
+.trk{margin:6px 12px;padding:10px;font-size:14px;background:#fff;border:1px solid var(--line);border-radius:12px}
 .trk label{display:flex;gap:12px;align-items:flex-start;cursor:pointer}
 .trk input{margin-top:3px}
 .trk b{font-weight:600}
-.trk small{display:block;color:var(--mut);font-size:13px}
-.acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;padding-left:32px}
-.acts button{min-height:36px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:#fff;font-size:14px;font-weight:500}
-.tool{display:flex;align-items:center;gap:14px;width:100%;padding:14px 20px;border:0;border-bottom:1px solid var(--line);background:none;text-align:left}
-.tool svg{color:var(--acc);width:22px;height:22px}
-.tool span{display:block;font-weight:500;font-size:16px}
-.tool small{display:block;color:var(--mut);font-size:13px}
+.trk small{display:block;color:var(--mut);font-size:12px}
+.acts{display:flex;gap:5px;flex-wrap:wrap;margin-top:8px;padding-left:27px}
+.acts button{min-height:32px;padding:0 9px;border:1px solid var(--line);border-radius:7px;background:#fff;font-size:12.5px;font-weight:500}
+.tool{display:flex;align-items:center;gap:12px;width:100%;padding:10px 16px;border:0;border-bottom:1px solid var(--line);background:none;text-align:left}
+.tool svg{color:var(--acc);width:19px;height:19px;flex:none}
+.tool span{display:block;font-weight:500;font-size:14px}
+.tool small{display:block;color:var(--mut);font-size:12px}
 .tool.on{background:#fff4ec}
-#drawer footer{padding:14px 16px;border-top:1px solid var(--line);display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#drawer footer{padding:10px 12px;border-top:1px solid var(--line);display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .leaflet-popup-content{font-size:13px}
 .leaflet-popup-content table{border-collapse:collapse}
 .leaflet-popup-content td{padding:1px 6px 1px 0;vertical-align:top}
@@ -155,10 +156,11 @@ const T = {
   track: {name:'Skogsbilvägar', color:'#ffffff', weight:1.5, dash:'7 4'},
   path:  {name:'Stigar',        color:'#1c1c1c', weight:1.5, dash:'3 3'},
   ski:   {name:'Skidspår',      color:'#d61ad6', weight:2.2, dash:null},
-  sno:   {name:'Skoterleder',   color:'#2b3fe0', weight:2,   dash:null}
+  sno:   {name:'Skoterleder',   color:'#2b3fe0', weight:2,   dash:null},
+  mx:    {name:'Motocross och enduro', color:'#f08c00', weight:2.5, dash:null, off:true}
 };
-const ORDER = ['track','path','ski','sno'];
-const LABEL = {track:'Skogsbilväg', path:'Stig', ski:'Skidspår', sno:'Skoterled'};
+const ORDER = ['track','path','ski','sno','mx'];
+const LABEL = {track:'Skogsbilväg', path:'Stig', ski:'Skidspår', sno:'Skoterled', mx:'Motocross/enduro'};
 const NEW_C = '#e8141e', OSM_C = '#14a03c', MINE_C = '#ff8a00';
 
 const renderer = L.canvas({padding:0.5, tolerance:8}); // ett gemensamt ritlager; tolerance gör tunna linjer lättare att träffa med fingret
@@ -175,7 +177,8 @@ map.createPane('cont'); map.getPane('cont').style.zIndex = 250; map.getPane('con
 
 const groups = {}, overlays = {};
 ORDER.forEach(k => {
-  groups[k] = L.layerGroup().addTo(map);
+  groups[k] = L.layerGroup();
+  if (!T[k].off) groups[k].addTo(map); // vid start visas bara vägar, stigar, skidspår och skoterleder
   const s = T[k];
   const sw = `<svg width="34" height="10">${s.color === '#ffffff' ? '<rect width="34" height="10" rx="3" fill="#8f9a8f"/>' : ''}${s.casing ? `<line x1="2" y1="5" x2="32" y2="5" stroke="${s.casing}" stroke-width="${s.weight + 2.5}"/>` : ''}<line x1="2" y1="5" x2="32" y2="5" stroke="${s.color}" stroke-width="${s.weight+0.5}" ${s.dash?`stroke-dasharray="${s.dash}"`:''}/></svg>`;
   overlays[sw + s.name] = groups[k];
@@ -344,9 +347,9 @@ const Contours = L.GridLayer.extend({
   }
 });
 overlays['Höjdkurvor'] = new Contours({pane:'cont', minZoom:10, maxZoom:19, attribution:'Höjddata: AWS'});
-const gpxGroup = L.layerGroup().addTo(map);
+const gpxGroup = L.layerGroup();
 overlays['Mina spår'] = gpxGroup;
-const mineGroup = L.layerGroup().addTo(map);
+const mineGroup = L.layerGroup();
 overlays['Mina ändringar i OSM'] = mineGroup;
 overlays['Pister (OpenSnowMap)'] = L.tileLayer('https://tiles.opensnowmap.org/pistes/{z}/{x}/{y}.png', {maxZoom:18, opacity:.9, attribution:'© OpenSnowMap'});
 const dimLayer = L.layerGroup();
@@ -358,7 +361,7 @@ Object.values(base).forEach(l => l.setZIndex(0));
 overlays['Pister (OpenSnowMap)'].setZIndex(5);
 
 L.control.scale({imperial:false}).addTo(map);
-const VERSION = 'v19';
+const VERSION = 'v20';
 map.attributionControl.setPrefix('Stigkartan ' + VERSION);
 
 const $ = id => document.getElementById(id);
@@ -425,7 +428,7 @@ $('bLayers').onclick = () => {
 };
 
 $('bOffF').onclick = () => $('bOff').click();
-const placeFabs = () => { $('fabs').style.top = ($('top').offsetHeight + 22) + 'px'; };
+const placeFabs = () => { $('fabs').style.top = ($('top').offsetHeight + 16) + 'px'; };
 new ResizeObserver(placeFabs).observe($('top')); placeFabs();
 $('bRecF').onclick = () => $('bRec').click();
 $('dImp').onclick = () => $('gpxIn').click();
@@ -457,9 +460,10 @@ function classify(t) {
   if (/^(path|footway|bridleway)$/.test(t.highway || '')) out.push('path');
   if (/nordic|skitour/.test(t['piste:type'] || '') || (t.route === 'piste' && !/snowmobile|downhill/.test(t['piste:type'] || '')) || t.route === 'ski') out.push('ski');
   if (/designated|official/.test(t.snowmobile || '') || t['piste:type'] === 'snowmobile' || t.route === 'snowmobile') out.push('sno');
+  if (/motocross|enduro|motor/.test(t.sport || '') || t.highway === 'raceway' || t.motorcycle === 'designated') out.push('mx');
   return out;
 }
-const KEEP = ['name','ref','highway','tracktype','surface','smoothness','mtb:scale','sac_scale','piste:type','piste:grooming','snowmobile','route','operator','access'];
+const KEEP = ['name','ref','highway','sport','leisure','motorcycle','tracktype','surface','smoothness','mtb:scale','sac_scale','piste:type','piste:grooming','snowmobile','route','operator','access'];
 const r5 = x => Math.round(x * 1e5) / 1e5;
 const line = g => g.filter(Boolean).map(p => [r5(p.lat), r5(p.lon)]);
 
@@ -611,10 +615,10 @@ async function overpass(q, ms = 40000) {
 }
 
 // Kartan delas in i rutor (ca 5 × 5 km). Varje ruta hämtas en gång och sparas i telefonen.
-const DATA_V = 2; // höjs när lagrens innehåll ändras, så att gamla sparade rutor hämtas om
+const DATA_V = 3; // höjs när lagrens innehåll ändras, så att gamla sparade rutor hämtas om
 const DLAT = 0.05, DLON = 0.1, FRESH = 6 * 3600e3, KEEPMS = 30 * 864e5;
 const tileId = (i, j) => i + '_' + j;
-const boxQ = bb => `[out:json][timeout:90][bbox:${bb.map(x => x.toFixed(4)).join(',')}];(way[highway~"^(path|footway|bridleway|track)$"];way["piste:type"~"nordic|skitour|snowmobile"];way[snowmobile~"designated|official"];relation[route~"^(snowmobile|piste|ski)$"];);out geom;`;
+const boxQ = bb => `[out:json][timeout:90][bbox:${bb.map(x => x.toFixed(4)).join(',')}];(way[highway~"^(path|footway|bridleway|track)$"];way["piste:type"~"nordic|skitour|snowmobile"];way[snowmobile~"designated|official"];relation[route~"^(snowmobile|piste|ski)$"];way[sport~"motocross|enduro|motor"];way[highway=raceway];way[motorcycle=designated];);out geom;`;
 const fetchTile = async (i, j) => compact(await overpass(boxQ([i * DLAT, j * DLON, (i + 1) * DLAT, (j + 1) * DLON])));
 // Dela upp ett svar över flera rutor: varje stig hamnar i de rutor den går igenom
 function splitToTiles(list, tiles) {
@@ -983,6 +987,7 @@ const TYPE_L = {gpx:'Importerat', rec:'Inspelat', tur:'Planerad tur'};
 const runLen = p => { let d = 0; for (let i = 1; i < p.length; i++) d += map.distance(p[i - 1], p[i]); return d; };
 let tracks = [];
 const trackLayers = new Map();
+gpxGroup.on('add', () => trackLayers.forEach(g => g.eachLayer(l => l.bringToBack()))); // spåren under lederna
 const saveTracks = () => dbPut('misc', 'tracks', tracks);
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const trackLen = t => t.segs.reduce((a, sg) => a + runLen(sg), 0);
