@@ -200,7 +200,7 @@ overlays['Tona ner bakgrundskartan'] = dimLayer;
 L.control.layers(base, overlays, {collapsed: window.innerWidth < 700, position:'topright'}).addTo(map);
 
 L.control.scale({imperial:false}).addTo(map);
-const VERSION = 'v10';
+const VERSION = 'v11';
 map.attributionControl.setPrefix('Stigkarta ' + VERSION);
 
 const $ = id => document.getElementById(id);
@@ -437,7 +437,9 @@ async function ensureNet(a, b) {
   if (net.boxes.some(x => x[0] <= S && x[1] <= W && x[2] >= N && x[3] >= E)) return;
   await ensureBox(S, W, N, E);
 }
-const netQuery = bb => `[out:json][timeout:120][bbox:${bb.map(x => x.toFixed(4)).join(',')}];(way[highway][highway!~"^(motorway|motorway_link|trunk|trunk_link|construction|proposed|platform|steps)$"];way["piste:type"];way[snowmobile];relation[route~"^(snowmobile|piste|ski)$"];)->.a;(way.a;way(r.a);)->.w;.w out geom;relation.a out body;`;
+const netQuery = bb => `[out:json][timeout:120][bbox:${bb.map(x => x.toFixed(4)).join(',')}];(way[highway][highway!~"^(motorway|motorway_link|trunk|trunk_link|construction|proposed|platform|steps)$"];way["piste:type"];way[snowmobile];relation[route~"^(snowmobile|piste|ski)$"];)->.a;(way.a;way(r.a);)->.w;.w out geom;rel.a;out body;`;
+// Reservfråga om den stora inte går igenom: bara vägar och stigar
+const netQuerySimple = bb => `[out:json][timeout:120][bbox:${bb.map(x => x.toFixed(4)).join(',')}];way[highway][highway!~"^(motorway|motorway_link|trunk|trunk_link|construction|proposed|platform|steps)$"];out geom;`;
 // Stigar, skogsbilvägar, skoterleder och skidspår kostar 1. Bilvägar räknas som mycket längre, så de blir sista alternativet.
 function wayFactor(t, inRoute) {
   t = t || {};
@@ -467,7 +469,10 @@ function addNet(d) {
 }
 async function ensureBox(S, W, N, E) {
   if (net.boxes.some(x => x[0] <= S && x[1] <= W && x[2] >= N && x[3] >= E)) return;
-  addNet(await overpass(netQuery([S, W, N, E]), 120000));
+  let d;
+  try { d = await overpass(netQuery([S, W, N, E]), 120000); }
+  catch (e) { d = await overpass(netQuerySimple([S, W, N, E]), 120000); }
+  addNet(d);
   net.boxes.push([S, W, N, E]);
 }
 // Närmaste punkt i nätet. En stig/led väljs hellre än en väg om den ligger högst "pref" meter längre bort.
@@ -650,11 +655,16 @@ map.on('click', async e => {
   if (follow) {
     measBusy = true;
     measDraw('Letar väg längs stigarna…');
-    try { await ensureNet(a, b); const p = route(a, b); if (p) leg = {p, on:true}; } catch (err) {}
+    let netErr = false;
+    try { await ensureNet(a, b); } catch (err) { netErr = true; }
+    if (!netErr) { const p = route(a, b); if (p) leg = {p, on:true}; }
     measBusy = false;
     if (!measuring) return;
+    measLegs.push(leg || {p:[[a.lat, a.lng], [b.lat, b.lng]], on:false});
+    measDraw(netErr ? 'Kunde inte hämta stigarna (ingen kontakt med OSM-servern), så sista biten mättes rakt. Tryck Ångra och försök igen.' : undefined);
+    return;
   }
-  measLegs.push(leg || {p:[[a.lat, a.lng], [b.lat, b.lng]], on:!follow});
+  measLegs.push({p:[[a.lat, a.lng], [b.lat, b.lng]], on:true});
   measDraw();
 });
 
@@ -918,7 +928,7 @@ let timer;
 map.on('moveend', () => { clearTimeout(timer); timer = setTimeout(() => load(false), 250); });
 load(false);
 
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js', {updateViaCache:'none'}).then(r => r.update()).catch(() => {});
 }
 </script>
 </body>
