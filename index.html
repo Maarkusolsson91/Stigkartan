@@ -52,7 +52,7 @@ body{font:14px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 {
 // Tunna, streckade linjer i stil med vanliga friluftskartor
 const T = {
-  track: {name:'Skogsbilvägar', color:'#1c1c1c', weight:2,   dash:'7 4'},
+  track: {name:'Skogsbilvägar', color:'#ffffff', weight:2.5, dash:'7 4', casing:'#4a4a4a'},
   path:  {name:'Stigar',        color:'#1c1c1c', weight:1.5, dash:'3 3'},
   ski:   {name:'Skidspår',      color:'#d61ad6', weight:2.2, dash:null},
   sno:   {name:'Skoterleder',   color:'#2b3fe0', weight:2,   dash:null}
@@ -77,7 +77,7 @@ const groups = {}, overlays = {};
 ORDER.forEach(k => {
   groups[k] = L.layerGroup().addTo(map);
   const s = T[k];
-  const sw = `<svg width="34" height="10"><line x1="2" y1="5" x2="32" y2="5" stroke="${s.color}" stroke-width="${s.weight+0.5}" ${s.dash?`stroke-dasharray="${s.dash}"`:''}/></svg>`;
+  const sw = `<svg width="34" height="10">${s.casing ? `<line x1="2" y1="5" x2="32" y2="5" stroke="${s.casing}" stroke-width="${s.weight + 2.5}"/>` : ''}<line x1="2" y1="5" x2="32" y2="5" stroke="${s.color}" stroke-width="${s.weight+0.5}" ${s.dash?`stroke-dasharray="${s.dash}"`:''}/></svg>`;
   overlays[sw + s.name] = groups[k];
 });
 // Höjdkurvor räknas fram i telefonen ur öppna höjddata (AWS Terrain Tiles)
@@ -197,7 +197,7 @@ overlays['Tona ner bakgrundskartan'] = dimLayer;
 L.control.layers(base, overlays, {collapsed: window.innerWidth < 700, position:'topright'}).addTo(map);
 
 L.control.scale({imperial:false}).addTo(map);
-const VERSION = 'v12';
+const VERSION = 'v13';
 map.attributionControl.setPrefix('Stigkarta ' + VERSION);
 
 const $ = id => document.getElementById(id);
@@ -311,7 +311,8 @@ function draw(list) {
       if (drawn.has(key)) continue;
       drawn.add(key);
       const s = T[k];
-      tapPopup(L.polyline(o.g, {renderer, color:s.color, weight:s.weight, opacity:.9, dashArray:s.dash, smoothFactor:1.5}),
+      if (s.casing) L.polyline(o.g, {renderer, color:s.casing, weight:s.weight + 2, opacity:.9, smoothFactor:1.5, interactive:false}).addTo(groups[k]);
+      tapPopup(L.polyline(o.g, {renderer, color:s.color, weight:s.weight, opacity:s.casing ? 1 : .9, dashArray:s.dash, smoothFactor:1.5}),
         () => popupHtml(o.id, o.tg, o.tg.name || o.k.map(k => LABEL[k]).join(' + '))).addTo(groups[k]);
     }
   }
