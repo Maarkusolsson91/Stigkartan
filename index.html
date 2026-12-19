@@ -52,7 +52,7 @@ body{font:14px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 {
 // Tunna, streckade linjer i stil med vanliga friluftskartor
 const T = {
-  track: {name:'Skogsbilvägar', color:'#ffffff', weight:2.5, dash:'7 4', casing:'#4a4a4a'},
+  track: {name:'Skogsbilvägar', color:'#ffffff', weight:1.5, dash:'7 4'},
   path:  {name:'Stigar',        color:'#1c1c1c', weight:1.5, dash:'3 3'},
   ski:   {name:'Skidspår',      color:'#d61ad6', weight:2.2, dash:null},
   sno:   {name:'Skoterleder',   color:'#2b3fe0', weight:2,   dash:null}
@@ -197,7 +197,7 @@ overlays['Tona ner bakgrundskartan'] = dimLayer;
 L.control.layers(base, overlays, {collapsed: window.innerWidth < 700, position:'topright'}).addTo(map);
 
 L.control.scale({imperial:false}).addTo(map);
-const VERSION = 'v13';
+const VERSION = 'v14';
 map.attributionControl.setPrefix('Stigkarta ' + VERSION);
 
 const $ = id => document.getElementById(id);
