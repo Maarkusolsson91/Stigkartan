@@ -13,7 +13,6 @@
 html,body,#map{margin:0;height:100%}
 body{font:14px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
 #map.dim .basemap{filter:grayscale(.85) brightness(1.08) contrast(.85)}
-.hill{mix-blend-mode:multiply}
 #status{position:absolute;left:10px;bottom:22px;z-index:1000;background:#fff;padding:6px 10px;border-radius:6px;box-shadow:0 1px 4px #0004;max-width:70vw}
 #status:empty{display:none}
 #panel{position:absolute;left:50%;transform:translateX(-50%);bottom:56px;z-index:1001;background:#fff;padding:10px 12px;border-radius:10px;box-shadow:0 2px 10px #0005;width:min(92vw,420px)}
@@ -62,7 +61,7 @@ const ORDER = ['track','path','ski','sno'];
 const LABEL = {track:'Skogsbilväg', path:'Stig', ski:'Skidspår', sno:'Skoterled'};
 const NEW_C = '#e8141e', OSM_C = '#14a03c', MINE_C = '#ff8a00';
 
-const map = L.map('map', {preferCanvas:true}).setView([61.227,14.04], 13);
+const map = L.map('map', {preferCanvas:true, zoomSnap:0, zoomDelta:0.5, wheelPxPerZoomLevel:120, bounceAtZoomLimits:false}).setView([61.227,14.04], 13);
 const renderer = L.canvas({padding:0.5, tolerance:8}); // tolerance: lättare att träffa tunna linjer med fingret
 const base = {
   'OSM standard': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, className:'basemap', attribution:'© OpenStreetMap-bidragsgivare'}),
@@ -72,7 +71,7 @@ const base = {
 base['OSM standard'].addTo(map);
 
 // Lager som ligger under linjerna
-map.createPane('hill'); map.getPane('hill').style.zIndex = 250;
+map.createPane('cont'); map.getPane('cont').style.zIndex = 250; map.getPane('cont').style.pointerEvents = 'none';
 map.createPane('mine'); map.getPane('mine').style.zIndex = 390;
 const mineRenderer = L.canvas({pane:'mine', padding:0.5});
 const gpxRenderer = L.canvas({pane:'mine', padding:0.5, tolerance:8});
@@ -84,26 +83,100 @@ ORDER.forEach(k => {
   const sw = `<svg width="34" height="10"><line x1="2" y1="5" x2="32" y2="5" stroke="${s.color}" stroke-width="${s.weight+0.5}" ${s.dash?`stroke-dasharray="${s.dash}"`:''}/></svg>`;
   overlays[sw + s.name] = groups[k];
 });
-const hill = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}', {pane:'hill', maxZoom:19, maxNativeZoom:16, opacity:.45, className:'hill', attribution:'Terrängskuggning © Esri'});
-overlays['Terrängskuggning'] = hill;
+// Höjdkurvor räknas fram i telefonen ur öppna höjddata (AWS Terrain Tiles)
+const DEM = z => `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/{x}/{y}.png`;
+const demCache = new Map();
+function demTile(z, x, y) {
+  const k = z + '/' + x + '/' + y;
+  if (!demCache.has(k)) {
+    if (demCache.size > 300) demCache.delete(demCache.keys().next().value);
+    demCache.set(k, new Promise(res => {
+      const img = new Image(); img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        try {
+          const c = document.createElement('canvas'); c.width = c.height = 256;
+          const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+          const d = g.getImageData(0, 0, 256, 256).data, e = new Float32Array(65536);
+          for (let i = 0; i < 65536; i++) e[i] = d[i * 4] * 256 + d[i * 4 + 1] + d[i * 4 + 2] / 256 - 32768;
+          res(e);
+        } catch (err) { res(null); }
+      };
+      img.onerror = () => res(null);
+      img.src = DEM(z).replace('{x}', x).replace('{y}', y);
+    }));
+  }
+  return demCache.get(k);
+}
+function blur(e, n) {
+  let a = e, b = new Float32Array(n * n);
+  for (let pass = 0; pass < 2; pass++) {
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      let s = 0, c = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= n || Y >= n) continue; s += a[Y * n + X]; c++;
+      }
+      b[y * n + x] = s / c;
+    }
+    [a, b] = [b, a];
+  }
+  return a;
+}
+function drawContours(cv, e, z) {
+  const iv = z >= 14 ? 5 : z === 13 ? 10 : z === 12 ? 20 : 50, big = iv * 5, n = 256;
+  const g = cv.getContext('2d'), thin = new Path2D(), thick = new Path2D();
+  const at = (x, y) => e[y * n + x];
+  for (let y = 0; y < n - 1; y++) for (let x = 0; x < n - 1; x++) {
+    const a = at(x, y), b = at(x + 1, y), c = at(x + 1, y + 1), d = at(x, y + 1);
+    const lo = Math.min(a, b, c, d), hi = Math.max(a, b, c, d);
+    for (let L0 = Math.ceil(lo / iv) * iv; L0 <= hi; L0 += iv) {
+      if (L0 === lo && L0 === hi) continue;
+      const pts = [];
+      const edge = (v1, v2, x1, y1, x2, y2) => { if ((v1 < L0) !== (v2 < L0)) { const t = (L0 - v1) / (v2 - v1); pts.push([x1 + (x2 - x1) * t + .5, y1 + (y2 - y1) * t + .5]); } };
+      edge(a, b, x, y, x + 1, y); edge(b, c, x + 1, y, x + 1, y + 1); edge(c, d, x + 1, y + 1, x, y + 1); edge(d, a, x, y + 1, x, y);
+      const P = L0 % big === 0 ? thick : thin;
+      for (let i = 0; i + 1 < pts.length; i += 2) { P.moveTo(pts[i][0], pts[i][1]); P.lineTo(pts[i + 1][0], pts[i + 1][1]); }
+    }
+  }
+  g.lineCap = 'round';
+  g.strokeStyle = 'rgba(150,75,20,.55)'; g.lineWidth = .8; g.stroke(thin);
+  g.strokeStyle = 'rgba(150,75,20,.85)'; g.lineWidth = 1.4; g.stroke(thick);
+}
+const Contours = L.GridLayer.extend({
+  createTile(c, done) {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+    const Z = Math.min(c.z, 15), sc = 2 ** (c.z - Z), px = c.x / sc | 0, py = c.y / sc | 0;
+    demTile(Z, px, py).then(src => {
+      if (src) {
+        let e = src;
+        if (sc > 1) { // inzoomat: skala upp en del av rutan
+          const sz = 256 / sc, ox = (c.x % sc) * sz, oy = (c.y % sc) * sz;
+          e = new Float32Array(65536);
+          for (let y = 0; y < 256; y++) for (let x = 0; x < 256; x++) {
+            const fx = Math.min(255, ox + x / sc), fy = Math.min(255, oy + y / sc), x0 = fx | 0, y0 = fy | 0, x1 = Math.min(255, x0 + 1), y1 = Math.min(255, y0 + 1), tx = fx - x0, ty = fy - y0;
+            e[y * 256 + x] = (src[y0 * 256 + x0] * (1 - tx) + src[y0 * 256 + x1] * tx) * (1 - ty) + (src[y1 * 256 + x0] * (1 - tx) + src[y1 * 256 + x1] * tx) * ty;
+          }
+        }
+        drawContours(cv, blur(e, 256), c.z);
+      }
+      done(null, cv);
+    });
+    return cv;
+  }
+});
+overlays['Höjdkurvor'] = new Contours({pane:'cont', minZoom:10, maxZoom:19, attribution:'Höjddata: AWS'});
 const gpxGroup = L.layerGroup().addTo(map);
 overlays['Mina GPX-spår'] = gpxGroup;
 const mineGroup = L.layerGroup().addTo(map);
 overlays['Mina ändringar i OSM'] = mineGroup;
 overlays['Pister (OpenSnowMap)'] = L.tileLayer('https://tiles.opensnowmap.org/pistes/{z}/{x}/{y}.png', {maxZoom:18, opacity:.9, attribution:'© OpenSnowMap'});
+const dimLayer = L.layerGroup();
+dimLayer.on('add', () => document.getElementById('map').classList.add('dim'));
+dimLayer.on('remove', () => document.getElementById('map').classList.remove('dim'));
+overlays['Tona ner bakgrundskartan'] = dimLayer;
 L.control.layers(base, overlays, {collapsed: window.innerWidth < 700, position:'topright'}).addTo(map);
 
-const opt = L.control({position:'topright'});
-opt.onAdd = () => {
-  const d = L.DomUtil.create('div','leg');
-  d.innerHTML = '<label><input type="checkbox" id="dim"> Tona ner bakgrundskartan</label>';
-  L.DomEvent.disableClickPropagation(d);
-  return d;
-};
-opt.addTo(map);
-document.getElementById('dim').addEventListener('change', e => document.getElementById('map').classList.toggle('dim', e.target.checked));
 L.control.scale({imperial:false}).addTo(map);
-const VERSION = 'v7';
+const VERSION = 'v9';
 map.attributionControl.setPrefix('Stigkarta ' + VERSION);
 
 const $ = id => document.getElementById(id);
@@ -333,22 +406,31 @@ $('bUpd').onclick = async () => {
 const measGroup = L.layerGroup().addTo(map);
 let measPts = [], measLegs = [], measBusy = false, follow = ls.get('follow') !== '0';
 // Nätverk av vägar och stigar för att hitta vägen mellan två punkter
-const net = {nodes:new Map(), adj:new Map(), boxes:[]};
+const net = {nodes:new Map(), adj:new Map(), good:new Set(), boxes:[]};
 async function ensureNet(a, b) {
   const py = Math.max(0.01, Math.abs(a.lat - b.lat) * .3), px = Math.max(0.02, Math.abs(a.lng - b.lng) * .3);
   const S = Math.min(a.lat, b.lat) - py, N = Math.max(a.lat, b.lat) + py, W = Math.min(a.lng, b.lng) - px, E = Math.max(a.lng, b.lng) + px;
   if (net.boxes.some(x => x[0] <= S && x[1] <= W && x[2] >= N && x[3] >= E)) return;
-  const d = await overpass(`[out:json][timeout:90][bbox:${[S, W, N, E].map(x => x.toFixed(4)).join(',')}];(way[highway][highway!~"^(motorway|motorway_link|construction|proposed|platform)$"];way["piste:type"];);out geom;`, 90000);
-  addNet(d);
-  net.boxes.push([S, W, N, E]);
+  await ensureBox(S, W, N, E);
 }
-// Stigar och skogsbilvägar föredras framför bilvägar
-const ROADF = h => /^(path|footway|bridleway|track|cycleway)$/.test(h || '') ? 1 : /^(residential|unclassified|service|living_street|pedestrian)$/.test(h || '') ? 1.4 : !h ? 1.2 : 2.5;
+const netQuery = bb => `[out:json][timeout:120][bbox:${bb.map(x => x.toFixed(4)).join(',')}];(way[highway][highway!~"^(motorway|motorway_link|trunk|trunk_link|construction|proposed|platform|steps)$"];way["piste:type"];way[snowmobile];relation[route~"^(snowmobile|piste|ski)$"];)->.a;(way.a;way(r.a);)->.w;.w out geom;relation.a out body;`;
+// Stigar, skogsbilvägar, skoterleder och skidspår kostar 1. Bilvägar räknas som mycket längre, så de blir sista alternativet.
+function wayFactor(t, inRoute) {
+  t = t || {};
+  const h = t.highway || '';
+  if (inRoute || t['piste:type'] || /designated|official|yes/.test(t.snowmobile || '')) return 1;
+  if (!h || /^(path|footway|bridleway|track|cycleway)$/.test(h)) return 1;
+  if (h === 'service') return 3;
+  if (/^(residential|unclassified|living_street|pedestrian|road)$/.test(h)) return 4;
+  return 6;
+}
 function addNet(d) {
+  const inRoute = new Set();
+  d.elements.forEach(el => { if (el.type === 'relation' && el.members) el.members.forEach(m => { if (m.type === 'way') inRoute.add(m.ref); }); });
   for (const el of d.elements) {
-    if (!el.nodes || !el.geometry) continue;
-    const f = ROADF(el.tags && el.tags.highway);
-    el.nodes.forEach((id, i) => { const g = el.geometry[i]; if (g) net.nodes.set(id, [g.lat, g.lon]); });
+    if (el.type !== 'way' || !el.nodes || !el.geometry) continue;
+    const f = wayFactor(el.tags, inRoute.has(el.id));
+    el.nodes.forEach((id, i) => { const g = el.geometry[i]; if (g) { net.nodes.set(id, [g.lat, g.lon]); if (f === 1) net.good.add(id); } });
     for (let i = 1; i < el.nodes.length; i++) {
       const gu = el.geometry[i - 1], gv = el.geometry[i];
       if (!gu || !gv) continue;
@@ -361,25 +443,29 @@ function addNet(d) {
 }
 async function ensureBox(S, W, N, E) {
   if (net.boxes.some(x => x[0] <= S && x[1] <= W && x[2] >= N && x[3] >= E)) return;
-  addNet(await overpass(`[out:json][timeout:120][bbox:${[S, W, N, E].map(x => x.toFixed(4)).join(',')}];(way[highway][highway!~"^(motorway|motorway_link|trunk|trunk_link|construction|proposed|platform)$"];way["piste:type"];);out geom;`, 120000));
+  addNet(await overpass(netQuery([S, W, N, E]), 120000));
   net.boxes.push([S, W, N, E]);
 }
-function nearest(ll) {
+// Närmaste punkt i nätet. En stig/led väljs hellre än en väg om den ligger högst "pref" meter längre bort.
+function nearest(ll, pref) {
   const kx = Math.cos(ll.lat * Math.PI / 180);
-  let best = null, bd = Infinity;
+  let best = null, bd = Infinity, good = null, gd = Infinity;
   for (const id of net.adj.keys()) {
     const p = net.nodes.get(id), dy = p[0] - ll.lat, dx = (p[1] - ll.lng) * kx, d = dy * dy + dx * dx;
     if (d < bd) { bd = d; best = id; }
+    if (d < gd && net.good.has(id)) { gd = d; good = id; }
   }
-  return best == null ? null : {id:best, d:Math.sqrt(bd) * 111320};
+  if (best == null) return null;
+  const dA = Math.sqrt(bd) * 111320, dG = Math.sqrt(gd) * 111320;
+  return good != null && dG <= dA + pref ? {id:good, d:dG} : {id:best, d:dA};
 }
-function route(a, b, used, snap = 150) {
-  const sa = nearest(a), sb = nearest(b);
+function route(a, b, used, snap = 150, pref = 40) {
+  const sa = nearest(a, pref), sb = nearest(b, pref);
   if (!sa || !sb || sa.d > snap || sb.d > snap) return null;
   const dist = new Map([[sa.id, 0]]), prev = new Map(), h = [[0, sa.id]];
   const push = x => { h.push(x); let i = h.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (h[p][0] <= h[i][0]) break; [h[p], h[i]] = [h[i], h[p]]; i = p; } };
   const pop = () => { const top = h[0], last = h.pop(); if (h.length) { h[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < h.length && h[l][0] < h[m][0]) m = l; if (r < h.length && h[r][0] < h[m][0]) m = r; if (m === i) break; [h[m], h[i]] = [h[i], h[m]]; i = m; } } return top; };
-  const limit = map.distance(a, b) * 4 + 3000;
+  const limit = map.distance(a, b) * 8 + 5000;
   while (h.length) {
     const [d, u] = pop();
     if (u === sb.id) break;
@@ -399,7 +485,9 @@ function route(a, b, used, snap = 150) {
     if (used && w !== undefined) used.add(u < w ? u + ':' + w : w + ':' + u);
   }
   path.reverse();
-  return [[a.lat, a.lng], ...path, [b.lat, b.lng]];
+  const out = [[a.lat, a.lng], ...path, [b.lat, b.lng]];
+  out.cost = dist.get(sb.id);
+  return out;
 }
 function measDraw(msg) {
   measGroup.clearLayers();
@@ -409,7 +497,7 @@ function measDraw(msg) {
   const off = follow && measLegs.some(l => !l.on);
   showPanel('meas', `<div>${msg || (measPts.length < 2 ? 'Tryck på kartan där du vill mäta, punkt för punkt.' : `Avstånd: <b class="big">${km(d)}</b>`)}</div>
     ${off ? '<div style="font-size:13px;color:#555;margin-top:4px">Prickad del: hittade ingen väg eller stig där, så den mäts rakt.</div>' : ''}
-    <label><input type="checkbox" id="mFollow" ${follow ? 'checked' : ''}> Följ stigar och vägar</label>
+    <label><input type="checkbox" id="mFollow" ${follow ? 'checked' : ''}> Följ stigar och leder</label>
     <div class="row"><button id="mUndo">Ångra</button><button id="mClear">Rensa</button><button id="mDone">Klar</button></div>
     ${measLegs.length ? `<div class="row"><input id="mName" value="${esc(tourName)}" placeholder="Namn på turen"><button id="mSave">Spara GPX</button>${canShare ? '<button id="mShare">Dela</button>' : ''}</div><div id="mMsg" style="font-size:13px;color:#555;margin-top:4px"></div>` : ''}`);
   if (measLegs.length) {
@@ -452,13 +540,15 @@ async function makeRound() {
     // startpunkten ligger på en cirkel; två vändpunkter till på samma cirkel ger en triangel
     const c = offset(st, R, dir), pts = [st, offset(c, R, dir + 60), offset(c, R, dir - 60), st];
     const used = new Set(), legs = [];
-    for (let i = 1; i < pts.length; i++) { const p = route(pts[i - 1], pts[i], used, 1200); if (!p) return null; legs.push({p, on:true}); }
-    return {pts, legs, len:legs.reduce((a, l) => a + runLen(l.p), 0)};
+    let cost = 0;
+    for (let i = 1; i < pts.length; i++) { const p = route(pts[i - 1], pts[i], used, 1500, i === 1 || i === pts.length - 1 ? 60 : 1000); if (!p) return null; cost += p.cost; legs.push({p, on:true}); }
+    const len = legs.reduce((a, l) => a + runLen(l.p), 0);
+    return {pts, legs, len, cost};
   };
   // Prova flera riktningar och justera storleken tills längden stämmer
   const best = [];
   for (let k = 0; k < 8; k++) {
-    const dir = (roundTry * 137 + k * 45) % 360;
+    const dir = (roundTry * 23 + k * 45) % 360;
     let R = R0, res = null;
     for (let it = 0; it < 3; it++) {
       res = tryOne(dir, R);
@@ -467,11 +557,12 @@ async function makeRound() {
       R *= D * 1000 / res.len;
     }
     if (res) best.push(res);
-    if (best.length >= 3) break;
   }
   if (!best.length) { msg.textContent = 'Hittade ingen runda härifrån. Prova en annan längd eller flytta kartan.'; return; }
-  best.sort((a, b) => Math.abs(a.len - D * 1000) - Math.abs(b.len - D * 1000));
-  const r = best[0];
+  // Bäst: rätt längd och så lite bilväg och dubbelkörning som möjligt
+  const score = r => Math.abs(r.len - D * 1000) / (D * 1000) + 0.5 * (r.cost / r.len - 1);
+  best.sort((a, b) => score(a) - score(b));
+  const r = best[Math.min(roundTry, best.length - 1) % best.length];
   roundTry++;
   if (!measuring) setMeasure(true);
   measPts = r.pts.map(p => L.latLng(p.lat, p.lng)); measLegs = r.legs;
