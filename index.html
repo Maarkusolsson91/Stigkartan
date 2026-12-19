@@ -9,49 +9,140 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <title>Stigkartan</title>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700&family=IBM+Plex+Mono:wght@500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
 <style>
+:root{--acc:#d4461a;--acc2:#b93a12;--ink:#1d1d1b;--mut:#6b6a66;--line:#e2e0da;--bg:#fbfaf8;--btn:#fff;--pill:#efeee9}
 html,body,#map{margin:0;height:100%}
-body{font:14px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+body{font:15px/1.4 'IBM Plex Sans',system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--ink)}
 #map.dim .basemap{filter:grayscale(.85) brightness(1.08) contrast(.85)}
-#status{position:absolute;left:10px;bottom:22px;z-index:1000;background:#fff;padding:6px 10px;border-radius:6px;box-shadow:0 1px 4px #0004;max-width:70vw}
+svg.i{width:20px;height:20px;flex:none}
+button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.mono{font-family:'IBM Plex Mono',ui-monospace,monospace;font-weight:500}
+/* Övre raden */
+#top{position:absolute;top:10px;left:10px;right:10px;z-index:1000;display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;pointer-events:none}
+#top>*{pointer-events:auto}
+.pill{display:flex;align-items:center;gap:8px;height:46px;padding:0 12px;border:0;border-radius:12px;background:var(--pill);box-shadow:0 2px 6px #0002;font-weight:500;font-size:15px;white-space:nowrap}
+.pill svg.i,.seg svg.i{width:18px;height:18px}
+.seg{margin-left:auto;display:flex;background:#fff;border-radius:12px;padding:3px;box-shadow:0 2px 6px #0002}
+.seg button{display:flex;align-items:center;gap:5px;height:40px;padding:0 9px;border:0;border-radius:9px;background:none;font-weight:500;font-size:15px;color:var(--mut);white-space:nowrap}
+.seg button.on{background:var(--acc);color:#fff}
+/* Runda knappar till höger */
+#fabs{position:absolute;right:12px;top:72px;z-index:999;display:flex;flex-direction:column;gap:12px}
+.fab{width:54px;height:54px;border-radius:50%;border:0;background:#fff;box-shadow:0 2px 8px #0003;display:grid;place-items:center;color:var(--ink)}
+.fab.on{background:var(--acc);color:#fff}
+.fab .dot{width:22px;height:22px;border-radius:50%;background:#e0141e;transition:border-radius .2s}
+.fab.rec.on{background:#fff}.fab.rec.on .dot{border-radius:4px;width:18px;height:18px;animation:pulse 1.4s infinite}
+@keyframes pulse{50%{opacity:.4}}
+.leaflet-bar{border:0!important;box-shadow:0 2px 8px #0003!important;border-radius:12px!important;overflow:hidden}
+.leaflet-bar a{width:46px!important;height:46px!important;line-height:46px!important;font-size:24px!important;color:var(--ink)!important}
+/* Status och inspelning */
+#status{position:absolute;left:10px;bottom:34px;z-index:1000;background:#fff;padding:8px 12px;border-radius:10px;box-shadow:0 2px 6px #0002;max-width:70vw;font-size:14px}
 #status:empty{display:none}
-#panel{position:absolute;left:50%;transform:translateX(-50%);bottom:56px;z-index:1001;background:#fff;padding:10px 12px;border-radius:10px;box-shadow:0 2px 10px #0005;width:min(92vw,420px)}
-#panel[hidden]{display:none}
-#panel .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
-#panel button,#panel input{font:inherit;font-size:16px;min-height:40px;border-radius:8px;border:1px solid #bbb;background:#f4f4f4;padding:0 12px}
-#panel input{flex:1;background:#fff}
-#panel b.big{font-size:20px}
-#panel label{display:flex;align-items:center;gap:8px;margin-top:8px}
-#panel input[type=checkbox]{flex:none;min-height:0;width:20px;height:20px}
-.res{display:block;width:100%;text-align:left;margin-top:6px;padding:8px 10px!important;height:auto}
-.res small{display:block;color:#555}
-.tl{max-height:42vh;overflow:auto;margin-top:6px;border-top:1px solid #ddd}
-.trk{padding:8px 0;border-bottom:1px solid #ddd}
-#panel .trk label{margin:0;align-items:flex-start}
-.trk small{display:block;color:#555;font-size:13px}
-#panel .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;padding-left:28px}
-#panel .acts button{min-height:36px;font-size:14px;padding:0 10px}
-#recPill{position:absolute;top:10px;left:50%;transform:translateX(-50%);z-index:1002;background:#c92a2a;color:#fff;border:0;border-radius:20px;padding:0 14px;min-height:40px;font:600 15px system-ui,sans-serif;box-shadow:0 1px 6px #0006;cursor:pointer}
+#recPill{position:absolute;top:70px;left:50%;transform:translateX(-50%);z-index:1002;background:#e0141e;color:#fff;border:0;border-radius:24px;padding:0 16px;min-height:40px;font:500 15px 'IBM Plex Mono',monospace;box-shadow:0 2px 8px #0004}
 #recPill[hidden]{display:none}
-.leg{background:#fff;padding:8px 10px;border-radius:6px;box-shadow:0 1px 4px #0004;line-height:1.7}
-.leg svg{vertical-align:middle;margin-right:6px}
-.leg label{display:block;margin-top:4px;cursor:pointer}
-.tb{display:flex;flex-direction:column;gap:8px}
-.loc{width:44px;height:44px;font-size:13px;font-weight:600;line-height:1.1;text-align:center;background:#fff;border-radius:6px;box-shadow:0 1px 4px #0004;cursor:pointer;border:0;padding:0;color:#222}
-.loc.big{font-size:22px}
-.loc.on{background:#1f5130;color:#fff}
-.menu{background:#fff;border-radius:10px;box-shadow:0 2px 10px #0005;padding:6px;display:flex;flex-direction:column;width:230px}
-.menu[hidden]{display:none}
-.mi{min-height:44px;text-align:left;font:inherit;font-size:15px;border:0;background:none;padding:0 12px;border-radius:6px;color:#222;cursor:pointer}
-.mi:hover,.mi:focus-visible{background:#eef3ef}
-.mi.on{background:#1f5130;color:#fff}
+/* Knappar i paneler och meny */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:10px;background:var(--btn);font-weight:500;font-size:15px;box-shadow:0 1px 2px #0001}
+.btn.primary{background:var(--acc);border-color:var(--acc);color:#fff}
+.btn.wide{width:100%}
+.btn:disabled{opacity:.5}
+/* Panel längst ner (verktyg) */
+#panel{position:absolute;left:8px;right:8px;bottom:8px;margin:0 auto;max-width:460px;z-index:1001;background:var(--bg);padding:14px;border-radius:16px;box-shadow:0 4px 20px #0004;max-height:70vh;overflow:auto}
+#panel[hidden]{display:none}
+#panel .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+#panel button:not(.res):not(.tgl){display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:10px;background:var(--btn);font-weight:500;font-size:15px;box-shadow:0 1px 2px #0001}
+#panel :is(#rGo,#mSave,#rStop,#mGo,#oView,#sForm button,#mDone,#rAgain){background:var(--acc)!important;border-color:var(--acc)!important;color:#fff}
+#panel input{font:inherit;font-size:16px;min-height:44px;border-radius:10px;border:1px solid var(--line);background:#fff;padding:0 12px;flex:1}
+#panel b.big{font-size:24px;font-family:'IBM Plex Mono',monospace}
+#panel label{display:flex;align-items:center;gap:10px;margin-top:10px}
+input[type=checkbox],#panel input[type=checkbox]{flex:none;min-height:0!important;width:20px;height:20px;accent-color:var(--acc);margin:0;padding:0}
+.res{display:block;width:100%;text-align:left;margin-top:6px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:#fff}
+.res small{display:block;color:var(--mut)}
+.ph{display:flex;align-items:center;justify-content:space-between;margin:-2px 0 6px}
+.ph h2{margin:0;font:700 22px 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.3px}
+.x{border:0;background:none;width:40px;height:40px;display:grid;place-items:center;border-radius:8px}
+.lyr{display:flex;align-items:center;gap:12px;padding:12px 2px;border-bottom:1px solid var(--line);margin:0!important}
+.lyr svg{flex:none}
+/* Sidomeny */
+#scrim{position:absolute;inset:0;z-index:1999;background:#0003}
+#scrim[hidden]{display:none}
+#drawer{position:absolute;top:0;bottom:0;left:0;width:min(86vw,420px);z-index:2000;background:var(--bg);box-shadow:4px 0 24px #0003;display:flex;flex-direction:column;transform:translateX(-105%);transition:transform .22s ease}
+#drawer.open{transform:none}
+#drawer:not(.open){pointer-events:none}
+@media (prefers-reduced-motion:reduce){#drawer{transition:none}}
+#drawer header{display:flex;align-items:center;gap:12px;padding:18px 16px 18px 20px;border-bottom:1px solid var(--line)}
+#drawer header svg{color:var(--acc);width:30px;height:30px}
+#drawer h1{margin:0;flex:1;font:700 32px/1 'Barlow Condensed',sans-serif;text-transform:uppercase;letter-spacing:.5px}
+.dact{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:16px;border-bottom:1px solid var(--line)}
+.dact .btn{min-height:50px;font-size:16px}
+.dot2{width:18px;height:18px;border-radius:50%;background:#fff}
+.tabs{display:flex;margin:12px 16px;background:#ecebe6;border-radius:12px;padding:4px}
+.tabs button{flex:1;height:44px;border:0;border-radius:9px;background:none;font-weight:500;font-size:17px;color:var(--mut)}
+.tabs button.on{background:#fff;color:var(--ink);box-shadow:0 1px 3px #0002}
+.dsec{flex:1;overflow:auto;border-top:1px solid var(--line)}
+.dsec[hidden]{display:none}
+.sum{display:flex;justify-content:space-between;padding:12px 20px;background:#f3f2ee;border-bottom:1px solid var(--line);color:var(--mut)}
+.sum .mono{color:var(--ink)}
+.pad{padding:14px 16px 4px}
+.hint{color:var(--mut);font-size:14px;margin:8px 2px 4px}
+#dMsg:not(:empty){margin:6px 16px;padding:10px 12px;background:#fff4ec;border:1px solid #f3d3c0;border-radius:10px;font-size:14px}
+.empty{color:var(--mut);padding:16px 20px;font-size:16px}
+.trk{margin:8px 16px;padding:12px;background:#fff;border:1px solid var(--line);border-radius:12px}
+.trk label{display:flex;gap:12px;align-items:flex-start;cursor:pointer}
+.trk input{margin-top:3px}
+.trk b{font-weight:600}
+.trk small{display:block;color:var(--mut);font-size:13px}
+.acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;padding-left:32px}
+.acts button{min-height:36px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:#fff;font-size:14px;font-weight:500}
+.tool{display:flex;align-items:center;gap:14px;width:100%;padding:14px 20px;border:0;border-bottom:1px solid var(--line);background:none;text-align:left}
+.tool svg{color:var(--acc);width:22px;height:22px}
+.tool span{display:block;font-weight:500;font-size:16px}
+.tool small{display:block;color:var(--mut);font-size:13px}
+.tool.on{background:#fff4ec}
+#drawer footer{padding:14px 16px;border-top:1px solid var(--line);display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .leaflet-popup-content{font-size:13px}
 .leaflet-popup-content table{border-collapse:collapse}
 .leaflet-popup-content td{padding:1px 6px 1px 0;vertical-align:top}
+.leaflet-popup-content-wrapper{border-radius:12px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
 <div id="map"></div>
+<div id="top">
+  <button class="pill" id="bTracks"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg><span>Spår (<span id="nTracks">0</span>)</span></button>
+  <button class="pill" id="bLayers"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg>Leder</button>
+  <div class="seg"><button id="bMap" class="on"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2 2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5"/></svg><span><span id="mapLbl">OSM</span> ▾</span></button><button id="bSat">Satellit</button></div>
+</div>
+<div id="fabs">
+  <button class="fab" id="bLoc" title="Visa min position"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
+  <button class="fab" id="bOffF" title="Spara för offline"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg></button>
+  <button class="fab rec" id="bRecF" title="Spela in spår"><span class="dot"></span></button>
+</div>
+<div id="scrim" hidden></div>
+<aside id="drawer" aria-hidden="true">
+  <header><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88z"/></svg><h1>Stigkartan</h1><button class="x" id="dClose" title="Stäng"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></header>
+  <div class="dact">
+    <button class="btn" id="dImp"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></svg>Ladda GPX</button>
+    <button class="btn primary" id="bRec"><span class="dot2"></span><span id="recLbl">Spela in</span></button>
+  </div>
+  <div class="tabs"><button data-t="spar" class="on">Spår</button><button data-t="verk">Verktyg</button></div>
+  <section class="dsec" id="tSpar">
+    <div class="sum"><span id="sumN">0 egna spår</span><span class="mono" id="sumKm">Totalt 0 m</span></div>
+    <div class="pad"><button class="btn wide" id="dAll"></button><p class="hint">Bocka i ett spår för att visa det på kartan, eller ur för att dölja det.</p></div>
+    <div id="dMsg"></div>
+    <div id="dList"></div>
+  </section>
+  <section class="dsec" id="tVerk" hidden>
+    <button class="tool" id="bSearch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><div><span>Sök plats</span><small>Hitta en sjö, by eller ett berg</small></div></button>
+    <button class="tool" id="bMeas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.4 2.4 0 0 1 0-3.4l2.6-2.6a2.4 2.4 0 0 1 3.4 0ZM14.5 12.5l2-2M11.5 9.5l2-2M8.5 6.5l2-2M17.5 15.5l2-2"/></svg><div><span>Mät och planera tur</span><small>Längs stigar och leder, spara till Garmin</small></div></button>
+    <button class="tool" id="bRound"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5"/></svg><div><span>Föreslå en runda</span><small>Välj längd, få en runda längs stigarna</small></div></button>
+    <button class="tool" id="bMine"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="7" r="4"/><path d="M5.5 21a6.5 6.5 0 0 1 13 0"/></svg><div><span>Mina ändringar i OSM</span><small>Det du själv har ritat</small></div></button>
+    <button class="tool" id="bOff"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg><div><span>Spara för offline</span><small>Leder och stigar utan täckning</small></div></button>
+    <button class="tool" id="bUpd"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8M21 3v5h-5"/></svg><div><span>Hämta senaste data</span><small>Efter att du ritat något i OSM</small></div></button>
+  </section>
+  <footer><button class="btn" id="dShare"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></svg>Dela spår</button><button class="btn" id="dRed"><svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>Spara röda</button></footer>
+</aside>
 <div id="status">Laddar…</div>
 <div id="panel" hidden></div>
 <button id="recPill" hidden></button>
@@ -71,7 +162,7 @@ const LABEL = {track:'Skogsbilväg', path:'Stig', ski:'Skidspår', sno:'Skoterle
 const NEW_C = '#e8141e', OSM_C = '#14a03c', MINE_C = '#ff8a00';
 
 const renderer = L.canvas({padding:0.5, tolerance:8}); // ett gemensamt ritlager; tolerance gör tunna linjer lättare att träffa med fingret
-const map = L.map('map', {renderer, preferCanvas:true, zoomSnap:0, zoomDelta:0.5, wheelPxPerZoomLevel:120, bounceAtZoomLimits:false}).setView([61.227,14.04], 13);
+const map = L.map('map', {renderer, zoomControl:false, preferCanvas:true, zoomSnap:0, zoomDelta:0.5, wheelPxPerZoomLevel:120, bounceAtZoomLimits:false}).setView([61.227,14.04], 13);
 const base = {
   'OSM standard': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, className:'basemap', attribution:'© OpenStreetMap-bidragsgivare'}),
   'OpenTopoMap': L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {maxZoom:17, className:'basemap', attribution:'© OpenStreetMap, SRTM | © OpenTopoMap'}),
@@ -86,7 +177,7 @@ const groups = {}, overlays = {};
 ORDER.forEach(k => {
   groups[k] = L.layerGroup().addTo(map);
   const s = T[k];
-  const sw = `<svg width="34" height="10">${s.casing ? `<line x1="2" y1="5" x2="32" y2="5" stroke="${s.casing}" stroke-width="${s.weight + 2.5}"/>` : ''}<line x1="2" y1="5" x2="32" y2="5" stroke="${s.color}" stroke-width="${s.weight+0.5}" ${s.dash?`stroke-dasharray="${s.dash}"`:''}/></svg>`;
+  const sw = `<svg width="34" height="10">${s.color === '#ffffff' ? '<rect width="34" height="10" rx="3" fill="#8f9a8f"/>' : ''}${s.casing ? `<line x1="2" y1="5" x2="32" y2="5" stroke="${s.casing}" stroke-width="${s.weight + 2.5}"/>` : ''}<line x1="2" y1="5" x2="32" y2="5" stroke="${s.color}" stroke-width="${s.weight+0.5}" ${s.dash?`stroke-dasharray="${s.dash}"`:''}/></svg>`;
   overlays[sw + s.name] = groups[k];
 });
 // Höjdkurvor räknas fram i telefonen ur öppna höjddata (AWS Terrain Tiles)
@@ -262,10 +353,12 @@ const dimLayer = L.layerGroup();
 dimLayer.on('add', () => document.getElementById('map').classList.add('dim'));
 dimLayer.on('remove', () => document.getElementById('map').classList.remove('dim'));
 overlays['Tona ner bakgrundskartan'] = dimLayer;
-L.control.layers(base, overlays, {collapsed: window.innerWidth < 700, position:'topright'}).addTo(map);
+L.control.zoom({position:'bottomright'}).addTo(map);
+Object.values(base).forEach(l => l.setZIndex(0));
+overlays['Pister (OpenSnowMap)'].setZIndex(5);
 
 L.control.scale({imperial:false}).addTo(map);
-const VERSION = 'v17';
+const VERSION = 'v19';
 map.attributionControl.setPrefix('Stigkartan ' + VERSION);
 
 const $ = id => document.getElementById(id);
@@ -286,30 +379,57 @@ function hidePanel(owner) { if (!owner || panelOwner === owner) { panel.hidden =
 // ---------- Knappar ----------
 const me = L.layerGroup().addTo(map);
 let first = true;
-const btns = L.control({position:'topleft'});
-btns.onAdd = () => {
-  const d = L.DomUtil.create('div', 'tb');
-  d.innerHTML = `<button class="loc big" id="bLoc" title="Visa min position">◎</button>
-    <button class="loc big" id="bMenu" title="Verktyg" aria-expanded="false">☰</button>
-    <div class="menu" id="menu" hidden>
-      <button class="mi" id="bSearch">Sök plats</button>
-      <button class="mi" id="bMeas">Mät avstånd / planera tur</button>
-      <button class="mi" id="bRound">Föreslå en runda</button>
-      <button class="mi" id="bTracks">Mina spår</button>
-      <button class="mi" id="bRec">Spela in spår</button>
-      <button class="mi" id="bMine">Mina ändringar i OSM</button>
-      <button class="mi" id="bOff">Spara för offline</button>
-      <button class="mi" id="bUpd">Hämta senaste data</button>
-    </div>`;
-  L.DomEvent.disableClickPropagation(d);
-  return d;
+// Sidomenyn
+const drawer = $('drawer'), scrim = $('scrim');
+let drawerTab = 'spar';
+function openDrawer(tab) {
+  if (tab) setTab(tab);
+  drawer.classList.add('open'); drawer.setAttribute('aria-hidden', 'false'); scrim.hidden = false;
+}
+function closeDrawer() { drawer.classList.remove('open'); drawer.setAttribute('aria-hidden', 'true'); scrim.hidden = true; }
+function setTab(t) {
+  drawerTab = t;
+  drawer.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.t === t));
+  $('tSpar').hidden = t !== 'spar'; $('tVerk').hidden = t !== 'verk';
+}
+drawer.querySelectorAll('.tabs button').forEach(b => b.onclick = () => setTab(b.dataset.t));
+$('dClose').onclick = closeDrawer; scrim.onclick = closeDrawer;
+$('tVerk').addEventListener('click', e => { if (e.target.closest('.tool')) closeDrawer(); });
+L.DomEvent.disableClickPropagation(drawer);
+['top', 'fabs'].forEach(id => { L.DomEvent.disableClickPropagation($(id)); L.DomEvent.disableScrollPropagation($(id)); });
+
+// Bakgrundskarta: OSM / Topo (tryck igen för att växla) och Satellit
+let mapKey = ls.get('mapKey') || 'OSM standard', curBase = ls.get('base') || mapKey;
+if (!base[curBase]) curBase = 'OSM standard';
+if (!base[mapKey] || mapKey === 'Satellit') mapKey = 'OSM standard';
+function setBase(k) {
+  Object.values(base).forEach(l => { if (map.hasLayer(l)) map.removeLayer(l); });
+  base[k].addTo(map); curBase = k;
+  if (k !== 'Satellit') mapKey = k;
+  $('mapLbl').textContent = mapKey === 'OpenTopoMap' ? 'Topo' : 'OSM';
+  $('bMap').classList.toggle('on', k !== 'Satellit'); $('bSat').classList.toggle('on', k === 'Satellit');
+  ls.set('base', k); ls.set('mapKey', mapKey);
+}
+$('bMap').onclick = () => setBase(curBase === 'Satellit' ? mapKey : (mapKey === 'OSM standard' ? 'OpenTopoMap' : 'OSM standard'));
+$('bSat').onclick = () => setBase('Satellit');
+setBase(curBase);
+
+// Lagerpanelen ("Leder")
+$('bLayers').onclick = () => {
+  if (panelOwner === 'layers') return hidePanel('layers');
+  const names = Object.keys(overlays);
+  showPanel('layers', `<div class="ph"><h2>Leder och lager</h2><button class="x" id="lClose" title="Stäng">✕</button></div>
+    ${names.map((n, i) => `<label class="lyr"><input type="checkbox" data-i="${i}" ${map.hasLayer(overlays[n]) ? 'checked' : ''}>${n.includes('<svg') ? n : `<span style="width:34px"></span>${esc(n)}`}</label>`).join('')}`);
+  panel.querySelectorAll('.lyr input').forEach(cb => cb.onchange = () => { const l = overlays[names[+cb.dataset.i]]; cb.checked ? l.addTo(map) : map.removeLayer(l); });
+  $('lClose').onclick = () => hidePanel('layers');
 };
-btns.addTo(map);
-const menu = $('menu');
-const setMenu = open => { menu.hidden = !open; $('bMenu').setAttribute('aria-expanded', open); $('bMenu').classList.toggle('on', open); };
-$('bMenu').onclick = () => setMenu(menu.hidden);
-menu.addEventListener('click', e => { if (e.target.closest('.mi')) setMenu(false); });
-map.on('click', () => { if (!menu.hidden) setMenu(false); });
+
+$('bOffF').onclick = () => $('bOff').click();
+const placeFabs = () => { $('fabs').style.top = ($('top').offsetHeight + 22) + 'px'; };
+new ResizeObserver(placeFabs).observe($('top')); placeFabs();
+$('bRecF').onclick = () => $('bRec').click();
+$('dImp').onclick = () => $('gpxIn').click();
+$('dRed').onclick = () => exportRed();
 $('bLoc').onclick = () => {
   if (!navigator.geolocation) { say('Telefonen kan inte ge position här.'); return; }
   first = true;
@@ -427,12 +547,13 @@ function wayAt(ll, k) {
 }
 // Släpp rutor som ligger långt utanför bilden. De ritas upp igen direkt från telefonens minne om du går dit.
 function prune() {
-  const b = map.getBounds(), M = 2;
+  const b = map.getBounds(), M = 3;
   const i0 = Math.floor(b.getSouth() / DLAT) - M, i1 = Math.floor(b.getNorth() / DLAT) + M, j0 = Math.floor(b.getWest() / DLON) - M, j1 = Math.floor(b.getEast() / DLON) + M;
   for (const id of [...tileData.keys()]) {
     const [i, j] = id.split('_').map(Number);
     if (i < i0 || i > i1 || j < j0 || j > j1) { unsetTile(id); if (state[id] === 'done') delete state[id]; }
   }
+  for (const [id, q] of [...queue]) if (q.i < i0 || q.i > i1 || q.j < j0 || q.j > j1) { queue.delete(id); delete state[id]; }
 }
 
 // IndexedDB: rutor och GPX-spår sparas i telefonen
@@ -464,19 +585,27 @@ async function dbClear(store) {
 
 const SERVERS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
 let sIdx = 0;
-async function overpass(q, ms = 30000) {
-  for (let n = 0; n < SERVERS.length; n++) {
-    const url = SERVERS[(sIdx + n) % SERVERS.length];
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+// Vid "för många förfrågningar" eller överbelastning: vänta en stund och försök igen, sedan nästa server
+async function overpass(q, ms = 40000) {
+  for (let n = 0; n < 5; n++) {
+    const url = SERVERS[(sIdx + Math.floor(n / 2)) % SERVERS.length];
     const ctl = new AbortController();
     const to = setTimeout(() => ctl.abort(), ms);
+    let busy = false;
     try {
       const r = await fetch(url, {method:'POST', body:'data=' + encodeURIComponent(q), headers:{'Content-Type':'application/x-www-form-urlencoded'}, signal:ctl.signal});
+      if (r.status === 429 || r.status === 504) { busy = true; throw new Error(r.status); }
       if (!r.ok) throw new Error(r.status);
       const j = await r.json();
       clearTimeout(to);
-      sIdx = (sIdx + n) % SERVERS.length;
+      sIdx = (sIdx + Math.floor(n / 2)) % SERVERS.length;
       return j;
-    } catch (e) { clearTimeout(to); }
+    } catch (e) {
+      clearTimeout(to);
+      if (!navigator.onLine) break;
+      await sleep(busy ? 2500 * (n + 1) : 300);
+    }
   }
   throw new Error('ingen server svarade');
 }
@@ -485,60 +614,106 @@ async function overpass(q, ms = 30000) {
 const DATA_V = 2; // höjs när lagrens innehåll ändras, så att gamla sparade rutor hämtas om
 const DLAT = 0.05, DLON = 0.1, FRESH = 6 * 3600e3, KEEPMS = 30 * 864e5;
 const tileId = (i, j) => i + '_' + j;
-const tileBox = (i, j) => [i * DLAT, j * DLON, (i + 1) * DLAT, (j + 1) * DLON].map(x => x.toFixed(4)).join(',');
-const fetchTile = async (i, j) => compact(await overpass(`[out:json][timeout:60][bbox:${tileBox(i, j)}];(way[highway~"^(path|footway|bridleway|track)$"];way["piste:type"~"nordic|skitour|snowmobile"];way[snowmobile~"designated|official"];relation[route~"^(snowmobile|piste|ski)$"];);out geom;`));
+const boxQ = bb => `[out:json][timeout:90][bbox:${bb.map(x => x.toFixed(4)).join(',')}];(way[highway~"^(path|footway|bridleway|track)$"];way["piste:type"~"nordic|skitour|snowmobile"];way[snowmobile~"designated|official"];relation[route~"^(snowmobile|piste|ski)$"];);out geom;`;
+const fetchTile = async (i, j) => compact(await overpass(boxQ([i * DLAT, j * DLON, (i + 1) * DLAT, (j + 1) * DLON])));
+// Dela upp ett svar över flera rutor: varje stig hamnar i de rutor den går igenom
+function splitToTiles(list, tiles) {
+  const out = new Map(tiles.map(([i, j]) => [tileId(i, j), []]));
+  for (const o of list) {
+    let a = 90, b = 180, c = -90, d = -180;
+    o.g.forEach(g => g.forEach(q => { a = Math.min(a, q[0]); c = Math.max(c, q[0]); b = Math.min(b, q[1]); d = Math.max(d, q[1]); }));
+    for (let i = Math.floor(a / DLAT); i <= Math.floor(c / DLAT); i++)
+      for (let j = Math.floor(b / DLON); j <= Math.floor(d / DLON); j++) { const arr = out.get(tileId(i, j)); if (arr) arr.push(o); }
+  }
+  return out;
+}
 
-const state = {};
-let gen = 0;
+// En enda gemensam kö för alla hämtningar, med högst två förfrågningar åt gången.
+// Rutor som syns hämtas först, sedan en ring runt omkring så att det redan finns där när du sveper.
+const state = {};          // ruta -> 'queued' | 'loading' | 'done'
+const queue = new Map();   // ruta -> {i, j, view, tries}
+let active = 0, failedView = 0;
+function viewTiles(margin) {
+  const b = map.getBounds(), r = [];
+  for (let i = Math.floor(b.getSouth() / DLAT) - margin; i <= Math.floor(b.getNorth() / DLAT) + margin; i++)
+    for (let j = Math.floor(b.getWest() / DLON) - margin; j <= Math.floor(b.getEast() / DLON) + margin; j++) r.push([i, j]);
+  return r;
+}
+function showProgress() {
+  const left = [...queue.values()].filter(q => q.view).length + Object.entries(state).filter(([id, v]) => v === 'loading' && isInView(id)).length;
+  if (left) say(`Hämtar från OpenStreetMap… ${left} kvar`);
+  else if (failedView) say(navigator.onLine ? 'Servern är överbelastad just nu. Vissa delar hämtas om en stund.' : 'Ingen uppkoppling – visar det som är sparat.');
+  else say('');
+}
+function isInView(id) {
+  const [i, j] = id.split('_').map(Number), b = map.getBounds();
+  return i >= Math.floor(b.getSouth() / DLAT) && i <= Math.floor(b.getNorth() / DLAT) && j >= Math.floor(b.getWest() / DLON) && j <= Math.floor(b.getEast() / DLON);
+}
 async function load(force) {
   if (map.getZoom() < 11) { say('Zooma in för att se stigar och leder.'); return; }
-  const g = ++gen;
-  const b = map.getBounds();
-  const tiles = [];
-  for (let i = Math.floor(b.getSouth() / DLAT); i <= Math.floor(b.getNorth() / DLAT); i++)
-    for (let j = Math.floor(b.getWest() / DLON); j <= Math.floor(b.getEast() / DLON); j++)
-      if (force || !state[tileId(i, j)]) tiles.push([i, j]);
-  if (!tiles.length) { say(''); return; }
+  const inView = new Set(viewTiles(0).map(([i, j]) => tileId(i, j)));
+  const all = viewTiles(map.getZoom() >= 12 ? 1 : 0); // ring runt om (inte när kartan är långt utzoomad)
   const c = map.getCenter();
   const dist = t => Math.hypot(t[0] + .5 - c.lat / DLAT, t[1] + .5 - c.lng / DLON);
-  tiles.sort((a, z) => dist(a) - dist(z));
-
-  const toFetch = [];
-  await Promise.all(tiles.map(async ([i, j]) => {
+  all.sort((a, z) => dist(a) - dist(z));
+  failedView = 0;
+  // uppdatera vilka köade rutor som syns
+  for (const [id, q] of queue) q.view = inView.has(id);
+  await Promise.all(all.map(async ([i, j]) => {
     const id = tileId(i, j);
-    state[id] = 'loading';
+    if (!force && state[id]) return;
+    if (state[id] === 'loading') return;
+    state[id] = 'queued';
     const hit = force ? null : await dbGet('tiles', id);
     if (hit && hit.v === DATA_V && (hit.keep || Date.now() - hit.t < KEEPMS)) {
       setTile(id, hit.list);
       if (Date.now() - hit.t < FRESH) { state[id] = 'done'; return; }
     }
-    toFetch.push([i, j]);
+    queue.set(id, {i, j, view:inView.has(id), tries:0});
   }));
-  if (!toFetch.length) { say(''); return; }
-
-  let left = toFetch.length, failed = 0;
-  say(`Hämtar från OpenStreetMap… ${left} kvar`);
-  const queue = toFetch.slice();
-  const worker = async () => {
-    while (queue.length) {
-      const [i, j] = queue.shift();
-      const id = tileId(i, j);
-      try {
-        const list = await fetchTile(i, j);
-        setTile(id, list);
-        const old = await dbGet('tiles', id);
-        dbPut('tiles', id, {t:Date.now(), v:DATA_V, list, keep:!!(old && old.keep)}); // offline-sparade rutor förblir sparade
-        state[id] = 'done';
-      } catch (e) { failed++; delete state[id]; }
-      left--;
-      if (g === gen) say(left ? `Hämtar från OpenStreetMap… ${left} kvar` : (failed ? (navigator.onLine ? 'Vissa delar kunde inte hämtas. Tryck ⟳ för att försöka igen.' : 'Ingen uppkoppling – visar det som är sparat.') : ''));
+  showProgress();
+  pump();
+}
+function pump() {
+  while (active < 2 && queue.size) {
+    // ta den köade ruta som ligger närmast mitten av skärmen, helst en som syns
+    const c = map.getCenter();
+    let pick = null, pd = Infinity;
+    for (const q of queue.values()) { const d = Math.hypot(q.i + .5 - c.lat / DLAT, q.j + .5 - c.lng / DLON) + (q.view ? 0 : 1000); if (d < pd) { pd = d; pick = q; } }
+    // hämta upp till 2 × 2 köade rutor i samma förfrågan
+    const bi = Math.floor(pick.i / 2), bj = Math.floor(pick.j / 2), batch = [];
+    for (const q of queue.values()) if (Math.floor(q.i / 2) === bi && Math.floor(q.j / 2) === bj) batch.push(q);
+    batch.forEach(q => { queue.delete(tileId(q.i, q.j)); state[tileId(q.i, q.j)] = 'loading'; });
+    active++;
+    runBatch(batch).finally(() => { active--; showProgress(); pump(); });
+  }
+}
+async function runBatch(batch) {
+  const S = Math.min(...batch.map(q => q.i)) * DLAT, N = (Math.max(...batch.map(q => q.i)) + 1) * DLAT;
+  const W = Math.min(...batch.map(q => q.j)) * DLON, E = (Math.max(...batch.map(q => q.j)) + 1) * DLON;
+  try {
+    const parts = splitToTiles(compact(await overpass(boxQ([S, W, N, E]))), batch.map(q => [q.i, q.j]));
+    for (const [id, list] of parts) {
+      const old = await dbGet('tiles', id);
+      dbPut('tiles', id, {t:Date.now(), v:DATA_V, list, keep:!!(old && old.keep)}); // offline-sparade rutor förblir sparade
+      if (state[id] === 'loading') { setTile(id, list); state[id] = 'done'; }
     }
-  };
-  await Promise.all([worker(), worker(), worker()]);
+  } catch (e) {
+    // försök igen om en stund (högst tre gånger)
+    batch.forEach(q => {
+      const id = tileId(q.i, q.j);
+      if (state[id] !== 'loading') return;
+      q.tries++;
+      if (q.view && q.tries >= 3) failedView++;
+      if (q.tries < 3) { state[id] = 'queued'; setTimeout(() => { if (state[id] === 'queued') { queue.set(id, q); pump(); } }, 4000 * q.tries); }
+      else delete state[id];
+    });
+  }
 }
 
 $('bUpd').onclick = async () => {
-  for (const k in state) delete state[k];
+  queue.clear();
+  for (const k in state) if (state[k] !== 'loading') delete state[k];
   [...tileData.keys()].forEach(unsetTile);
   load(true);
 };
@@ -863,7 +1038,7 @@ function drawTrack(t) {
 function addTrack(t) {
   tracks.unshift(t); saveTracks(); drawTrack(t);
   if (!map.hasLayer(gpxGroup)) gpxGroup.addTo(map);
-  if (panelOwner === 'tracks') tracksPanel();
+  renderTracks();
 }
 function fitTrack(t) {
   const pts = t.segs.flat();
@@ -930,43 +1105,69 @@ function exportRed() {
   tracksPanel(`Sparade <b>${red.length} röda bitar</b> i ${esc(name)} (Hämtade filer).`);
 }
 
-function tracksPanel(msg) {
-  const rows = tracks.map(t => `<div class="trk" data-id="${esc(t.id)}">
+// Dela spår som GPX-fil (via telefonens dela-meny: Messenger, mejl, Drive …). Saknas den laddas filen ner i stället.
+async function shareTracks(list, name) {
+  const file = fileName(name), blob = new Blob([gpxXml(list)], {type:'application/gpx+xml'});
+  if (canShare) {
+    try { await navigator.share({files:[new File([blob], file, {type:'application/gpx+xml'})], title:name}); return; }
+    catch (e) { if (e && e.name === 'AbortError') return; }
+  }
+  download(file, blob);
+  renderTracks(`Telefonen kunde inte dela direkt, så ${esc(file)} sparades i Hämtade filer. Skicka den därifrån.`);
+}
+$('dShare').onclick = () => {
+  const vis = tracks.filter(t => t.vis);
+  if (!vis.length) return renderTracks('Bocka i de spår du vill dela först.');
+  shareTracks(vis, vis.length === 1 ? vis[0].name : `Stigkartan ${vis.length} spår ${today()}`);
+};
+
+// Spårlistan i sidomenyn
+function tracksPanel(msg) { openDrawer('spar'); renderTracks(msg); }
+function renderTracks(msg) {
+  const n = tracks.length, tot = tracks.reduce((a, t) => a + trackLen(t), 0);
+  $('nTracks').textContent = n;
+  $('sumN').textContent = n + (n === 1 ? ' eget spår' : ' egna spår');
+  $('sumKm').textContent = 'Totalt ' + km(tot);
+  const allVis = n && tracks.every(t => t.vis);
+  const eye = allVis
+    ? '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24M10.73 5.08A10.4 10.4 0 0 1 12 5c7 0 10 7 10 7a13.2 13.2 0 0 1-1.67 2.68M6.61 6.61A13.5 13.5 0 0 0 2 12s3 7 10 7a9.7 9.7 0 0 0 5.39-1.61M2 2l20 20"/></svg>'
+    : '<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>';
+  const all = $('dAll');
+  all.innerHTML = eye + (allVis ? 'Dölj alla spår' : 'Visa alla spår');
+  all.disabled = !n;
+  all.onclick = () => { tracks.forEach(t => { t.vis = !allVis; drawTrack(t); }); saveTracks(); if (!allVis && !map.hasLayer(gpxGroup)) gpxGroup.addTo(map); renderTracks(); };
+  $('dMsg').innerHTML = msg || '';
+  $('dRed').disabled = !tracks.some(t => t.runs);
+  $('dShare').disabled = !tracks.some(t => t.vis);
+  const list = $('dList');
+  list.innerHTML = tracks.map(t => `<div class="trk" data-id="${esc(t.id)}">
       <label><input type="checkbox" class="tv" ${t.vis ? 'checked' : ''}><span><b>${esc(t.name)}</b>
-        <small><span style="color:${t.runs ? NEW_C : TRACK_C[t.type]}">■</span> ${TYPE_L[t.type]} · ${km(trackLen(t))} · ${fmtDate(t.created)}${t.runs ? ` · <span style="color:${NEW_C}">${km(redLen(t))} saknas i OSM</span>` : ''}</small></span></label>
-      <div class="acts"><button data-a="zoom">Visa</button><button data-a="cmp">${t.runs ? 'Ta bort jämförelse' : 'Jämför med OSM'}</button><button data-a="gpx">GPX</button><button data-a="del">Ta bort</button></div>
-    </div>`).join('');
-  const allVis = tracks.length && tracks.every(t => t.vis);
-  showPanel('tracks', `<div class="row" style="margin-top:0"><button id="tImp">Importera GPX</button><button id="tRec">Spela in</button>${tracks.length ? `<button id="tAll">${allVis ? 'Dölj alla' : 'Visa alla'}</button>` : ''}</div>
-    <div id="tMsg" style="margin-top:6px">${msg || ''}</div>
-    <div class="tl">${rows || '<p style="color:#555">Inga spår än. Importera GPX-filer från din Garmin, spela in ett spår eller spara en planerad tur från Mät.</p>'}</div>
-    <div class="row"><button id="tRed">Spara röda som GPX</button><button id="tClose">Stäng</button></div>`);
-  $('tImp').onclick = () => $('gpxIn').click();
-  $('tRec').onclick = () => rec ? recPanel() : startRec();
-  if ($('tAll')) $('tAll').onclick = () => { tracks.forEach(t => { t.vis = !allVis; drawTrack(t); }); saveTracks(); tracksPanel(); };
-  $('tRed').onclick = exportRed;
-  $('tClose').onclick = () => hidePanel('tracks');
-  panel.querySelectorAll('.trk').forEach(el => {
+        <small><span style="color:${t.runs ? NEW_C : TRACK_C[t.type]}">■</span> ${TYPE_L[t.type]} · <span class="mono">${km(trackLen(t))}</span> · ${fmtDate(t.created)}</small>
+        ${t.runs ? `<small style="color:${NEW_C}">${km(redLen(t))} saknas i OSM</small>` : ''}</span></label>
+      <div class="acts"><button data-a="zoom">Visa</button><button data-a="cmp">${t.runs ? 'Ta bort jämförelse' : 'Jämför med OSM'}</button><button data-a="share">Dela</button><button data-a="gpx">GPX</button><button data-a="del">Ta bort</button></div>
+    </div>`).join('') || '<p class="empty">Du har inga spår ännu. Ladda en GPX-fil från din Garmin, spela in ett spår eller spara en planerad tur. Spåren sparas bara på den här telefonen.</p>';
+  list.querySelectorAll('.trk').forEach(el => {
     const t = tracks.find(x => x.id === el.dataset.id); if (!t) return;
-    el.querySelector('.tv').onchange = e => { t.vis = e.target.checked; drawTrack(t); saveTracks(); if (t.vis && !map.hasLayer(gpxGroup)) gpxGroup.addTo(map); };
+    el.querySelector('.tv').onchange = e => { t.vis = e.target.checked; drawTrack(t); saveTracks(); if (t.vis && !map.hasLayer(gpxGroup)) gpxGroup.addTo(map); renderTracks(); };
     el.querySelectorAll('.acts button').forEach(b => b.onclick = async () => {
       const act = b.dataset.a;
-      if (act === 'zoom') { if (!t.vis) { t.vis = true; drawTrack(t); saveTracks(); el.querySelector('.tv').checked = true; } if (!map.hasLayer(gpxGroup)) gpxGroup.addTo(map); fitTrack(t); }
+      if (act === 'zoom') { if (!t.vis) { t.vis = true; drawTrack(t); saveTracks(); } if (!map.hasLayer(gpxGroup)) gpxGroup.addTo(map); closeDrawer(); fitTrack(t); }
+      if (act === 'share') shareTracks([t], t.name);
       if (act === 'gpx') download(fileName(t.name), new Blob([gpxXml([t])], {type:'application/gpx+xml'}));
       if (act === 'cmp') {
-        if (t.runs) { delete t.runs; saveTracks(); drawTrack(t); return tracksPanel(); }
+        if (t.runs) { delete t.runs; saveTracks(); drawTrack(t); return renderTracks(); }
         b.textContent = 'Jämför…'; b.disabled = true;
-        try { await compareTracks([t]); t.vis = true; saveTracks(); drawTrack(t); tracksPanel(); }
-        catch (e) { tracksPanel('Kunde inte hämta OSM-data för jämförelsen. Försök igen när du har täckning.'); }
+        try { await compareTracks([t]); t.vis = true; saveTracks(); drawTrack(t); renderTracks(); }
+        catch (e) { renderTracks('Kunde inte hämta OSM-data för jämförelsen. Försök igen när du har täckning.'); }
       }
       if (act === 'del') {
-        if (b.dataset.sure) { tracks = tracks.filter(x => x !== t); removeTrackLayer(t.id); saveTracks(); tracksPanel(); }
+        if (b.dataset.sure) { tracks = tracks.filter(x => x !== t); removeTrackLayer(t.id); saveTracks(); renderTracks(); }
         else { b.dataset.sure = 1; b.textContent = 'Säker? Tryck igen'; b.style.background = '#ffe3e3'; }
       }
     });
   });
 }
-$('bTracks').onclick = () => tracksPanel();
+$('bTracks').onclick = () => drawer.classList.contains('open') ? closeDrawer() : tracksPanel();
 
 $('gpxIn').addEventListener('change', async e => {
   const files = [...e.target.files]; e.target.value = '';
@@ -1004,6 +1205,7 @@ $('gpxIn').addEventListener('change', async e => {
     saveTracks(); dbPut('misc', 'gpx', []);
   }
   tracks.forEach(drawTrack);
+  renderTracks();
   const r = await dbGet('misc', 'rec');
   if (r && r.segs) { rec = r; rec.paused = true; recPill(); recPanel('Du har en inspelning som inte avslutades. Tryck Fortsätt för att spela in vidare, eller avsluta och spara.'); }
 })();
@@ -1029,6 +1231,8 @@ function recAdd(q) {
 }
 function recPill() {
   const pill = $('recPill');
+  $('bRecF').classList.toggle('on', !!rec);
+  $('recLbl').textContent = rec ? 'Inspelning pågår' : 'Spela in';
   if (!rec) { pill.hidden = true; return; }
   pill.hidden = false;
   pill.textContent = `${rec.paused ? '❚❚' : '●'} ${km(recLen())} · ${hms(recMs())}`;
@@ -1094,7 +1298,7 @@ function endRec() {
   watchOff(); wakeOff(); clearInterval(recTimer);
   rec = null; dbPut('misc', 'rec', null); recDraw(); recPill();
 }
-$('bRec').onclick = () => rec ? recPanel() : startRec();
+$('bRec').onclick = () => { closeDrawer(); rec ? recPanel() : startRec(); };
 $('recPill').onclick = () => recPanel();
 
 // ---------- 3. Mina ändringar i OSM ----------
@@ -1219,7 +1423,7 @@ async function saveArea(b) {
       done++; show();
     }
   };
-  await Promise.all([worker(), worker(), worker()]);
+  await Promise.all([worker(), worker()]);
   saving = false;
   const m = $('oMsg');
   if (m) m.innerHTML = failed ? `Klart, men ${failed} rutor kunde inte hämtas. Tryck igen för att försöka på nytt.` : `<b>Klart!</b> ${tiles.length} rutor sparade för offline.`;
