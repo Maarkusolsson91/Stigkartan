@@ -361,7 +361,7 @@ Object.values(base).forEach(l => l.setZIndex(0));
 overlays['Pister (OpenSnowMap)'].setZIndex(5);
 
 L.control.scale({imperial:false}).addTo(map);
-const VERSION = 'v20';
+const VERSION = 'v22';
 map.attributionControl.setPrefix('Stigkartan ' + VERSION);
 
 const $ = id => document.getElementById(id);
@@ -457,10 +457,12 @@ function classify(t) {
   const out = [];
   if (!t) return out;
   if (t.highway === 'track') out.push('track');
-  if (/^(path|footway|bridleway)$/.test(t.highway || '')) out.push('path');
+  if (/^(path|bridleway)$/.test(t.highway || '')) out.push('path');
   if (/nordic|skitour/.test(t['piste:type'] || '') || (t.route === 'piste' && !/snowmobile|downhill/.test(t['piste:type'] || '')) || t.route === 'ski') out.push('ski');
   if (/designated|official/.test(t.snowmobile || '') || t['piste:type'] === 'snowmobile' || t.route === 'snowmobile') out.push('sno');
-  if (/motocross|enduro|motor/.test(t.sport || '') || t.highway === 'raceway' || t.motorcycle === 'designated') out.push('mx');
+  const area = t.area === 'yes';
+  if (!area && (t.highway === 'raceway' || t.leisure === 'track' || (t.motorcycle === 'designated' && t.highway) ||
+      (/motocross|enduro|motor/.test(t.sport || '') && t.highway))) out.push('mx');
   return out;
 }
 const KEEP = ['name','ref','highway','sport','leisure','motorcycle','tracktype','surface','smoothness','mtb:scale','sac_scale','piste:type','piste:grooming','snowmobile','route','operator','access'];
@@ -615,10 +617,10 @@ async function overpass(q, ms = 40000) {
 }
 
 // Kartan delas in i rutor (ca 5 × 5 km). Varje ruta hämtas en gång och sparas i telefonen.
-const DATA_V = 3; // höjs när lagrens innehåll ändras, så att gamla sparade rutor hämtas om
+const DATA_V = 5; // höjs när lagrens innehåll ändras, så att gamla sparade rutor hämtas om
 const DLAT = 0.05, DLON = 0.1, FRESH = 6 * 3600e3, KEEPMS = 30 * 864e5;
 const tileId = (i, j) => i + '_' + j;
-const boxQ = bb => `[out:json][timeout:90][bbox:${bb.map(x => x.toFixed(4)).join(',')}];(way[highway~"^(path|footway|bridleway|track)$"];way["piste:type"~"nordic|skitour|snowmobile"];way[snowmobile~"designated|official"];relation[route~"^(snowmobile|piste|ski)$"];way[sport~"motocross|enduro|motor"];way[highway=raceway];way[motorcycle=designated];);out geom;`;
+const boxQ = bb => `[out:json][timeout:90][bbox:${bb.map(x => x.toFixed(4)).join(',')}];(way[highway~"^(path|bridleway|track)$"];way["piste:type"~"nordic|skitour|snowmobile"];way[snowmobile~"designated|official"];relation[route~"^(snowmobile|piste|ski)$"];way[sport~"motocross|enduro|motor"];way[highway=raceway];way[motorcycle=designated];);out geom;`;
 const fetchTile = async (i, j) => compact(await overpass(boxQ([i * DLAT, j * DLON, (i + 1) * DLAT, (j + 1) * DLON])));
 // Dela upp ett svar över flera rutor: varje stig hamnar i de rutor den går igenom
 function splitToTiles(list, tiles) {
@@ -742,7 +744,8 @@ function wayFactor(t, inRoute) {
   t = t || {};
   const h = t.highway || '';
   if (inRoute || t['piste:type'] || /designated|official|yes/.test(t.snowmobile || '')) return 1;
-  if (!h || /^(path|footway|bridleway|track|cycleway)$/.test(h)) return 1;
+  if (!h || /^(path|bridleway|track)$/.test(h)) return 1;
+  if (/^(footway|cycleway|steps)$/.test(h)) return 3;
   if (h === 'service') return 3;
   if (/^(residential|unclassified|living_street|pedestrian|road)$/.test(h)) return 4;
   return 6;
