@@ -373,7 +373,7 @@ Object.values(base).forEach(l => l.setZIndex(0));
 overlays['Pister (OpenSnowMap)'].setZIndex(5);
 
 L.control.scale({imperial:false}).addTo(map);
-const VERSION = 'v27';
+const VERSION = 'v29';
 map.attributionControl.setPrefix('Stigkartan ' + VERSION);
 
 const $ = id => document.getElementById(id);
@@ -464,7 +464,7 @@ $('bLoc').onclick = () => {
   if (!locStarted) { locStarted = true; first = true; map.locate({watch:true, enableHighAccuracy:true}); say('Söker din position…'); startCompass(); }
   locMode = locMode === 1 ? 2 : 1;
   if (locMode === 1) setBearingSmooth(0);
-  else if (heading != null) { rotMoving = true; startRotLoop(); }
+  else if (heading != null) { rotTarget = -heading; startRotLoop(); }
   setLocBtn();
   if (myPos) map.setView(myPos, Math.max(map.getZoom(), 15));
 };
@@ -562,23 +562,26 @@ function drawHeading() {
   if (locMode === 2) startRotLoop();
   updateArrow();
 }
-// Kartans vridning: lugnare än pilen. Små skakningar (under 8°) ignoreras, och kartan glider mjukt
-// mot nya riktningar i stället för att hoppa – ungefär som Google Maps.
-let rotLoop = false, rotMoving = false, rotT = 0;
+// Kartans vridning – lugn som i Google Maps:
+// 1) Kartan har ett eget mål. Det flyttas bara när riktningen har ändrats mer än 12° och legat kvar i en
+//    tredjedels sekund – så skakningar och korta vickningar med handen ignoreras helt.
+// 2) Kartan rör sig mot målet som en dämpad fjäder: mjuk start, mjuk inbromsning, inga ryck och ingen översväng.
+let rotLoop = false, rotT = 0, rotTarget = null, rotVel = 0, devSince = 0;
+const wrap = d => ((d % 360) + 540) % 360 - 180;
 function startRotLoop() {
   if (rotLoop) return;
   rotLoop = true; rotT = performance.now();
+  if (rotTarget == null) rotTarget = bearing();
   const step = t => {
-    if (locMode !== 2 || heading == null) { rotLoop = false; rotMoving = false; return; }
-    const dt = Math.min(0.1, (t - rotT) / 1000); rotT = t;
-    const cur = bearing(), diff = (((-heading - cur) % 360) + 540) % 360 - 180;
-    if (!rotMoving && Math.abs(diff) > 8) rotMoving = true;          // börja vrida först vid tydlig ändring
-    if (rotMoving) {
-      let mv = diff * (1 - Math.exp(-dt / 0.3));                      // mjuk inbromsning
-      const max = 140 * dt; mv = Math.max(-max, Math.min(max, mv));  // högst 140° per sekund
-      map.setBearing(cur + mv);
-      if (Math.abs(diff) < 0.6) rotMoving = false;                     // framme: stå still igen
-    }
+    if (locMode !== 2 || heading == null) { rotLoop = false; rotVel = 0; rotTarget = null; return; }
+    const dt = Math.min(0.05, (t - rotT) / 1000); rotT = t;
+    const want = -heading, off = wrap(want - rotTarget);
+    if (Math.abs(off) > 12) { if (!devSince) devSince = t; if (t - devSince > 350) { rotTarget = want; devSince = 0; } }
+    else { devSince = 0; if (Math.abs(off) > 2) rotTarget += off * (1 - Math.exp(-dt / 2.5)); } // långsam efterjustering av små avvikelser
+    const cur = bearing(), diff = wrap(rotTarget - cur), w = 4.2;                 // fjäder (kritiskt dämpad)
+    rotVel += (w * w * diff - 2 * w * rotVel) * dt;
+    if (Math.abs(diff) < 0.15 && Math.abs(rotVel) < 0.3) rotVel = 0;
+    else map.setBearing(cur + rotVel * dt);
     requestAnimationFrame(step);
   };
   requestAnimationFrame(step);
