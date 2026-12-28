@@ -373,7 +373,7 @@ Object.values(base).forEach(l => l.setZIndex(0));
 overlays['Pister (OpenSnowMap)'].setZIndex(5);
 
 L.control.scale({imperial:false}).addTo(map);
-const VERSION = 'v26';
+const VERSION = 'v27';
 map.attributionControl.setPrefix('Stigkartan ' + VERSION);
 
 const $ = id => document.getElementById(id);
@@ -464,7 +464,7 @@ $('bLoc').onclick = () => {
   if (!locStarted) { locStarted = true; first = true; map.locate({watch:true, enableHighAccuracy:true}); say('Söker din position…'); startCompass(); }
   locMode = locMode === 1 ? 2 : 1;
   if (locMode === 1) setBearingSmooth(0);
-  else if (heading != null) map.setBearing(-heading);
+  else if (heading != null) { rotMoving = true; startRotLoop(); }
   setLocBtn();
   if (myPos) map.setView(myPos, Math.max(map.getZoom(), 15));
 };
@@ -499,7 +499,7 @@ function gpsCourse(ll, acc, gh, speed) {
     c = (Math.atan2(Math.sin(dl) * Math.cos(f2), Math.cos(f1) * Math.sin(f2) - Math.sin(f1) * Math.cos(f2) * Math.cos(dl)) / r + 360) % 360;
   }
   if (!prevFix || map.distance(prevFix, ll) >= Math.max(8, acc)) prevFix = ll;
-  if (c != null && (headSrc === 'gps' || !gotHeading)) setHeading(c, 0.6);
+  if (c != null && (headSrc === 'gps' || !gotHeading)) setHeading(c, 0);  // GPS-riktning tas direkt; kartan jämnar ut
 }
 // Pilen pekar åt telefonens riktning; på en vriden karta räknas kartans vridning in
 function updateArrow() {
@@ -541,13 +541,15 @@ function onOrient(e) {
   lastRaw = e;
   if (headSrc === 'gps') return;
   gotHeading = true;
-  setHeading(h, 0.25);
+  setHeading(h, 0.35);   // tidskonstant i sekunder
 }
 let headSrc = ls.get('headSrc') === 'gps' ? 'gps' : 'compass';
-function setHeading(h, k) {
-  // jämna ut skakningar, men gå kortaste vägen förbi norr
-  if (smooth == null) smooth = h;
-  else { let d = ((h - smooth + 540) % 360) - 180; smooth = (smooth + d * k + 360) % 360; }
+let lastHT = 0;
+function setHeading(h, tau) {
+  // jämna ut skakningar över tid, men gå kortaste vägen förbi norr
+  const now = performance.now(), dt = Math.min(1, (now - (lastHT || now)) / 1000); lastHT = now;
+  if (smooth == null || !tau) smooth = h;
+  else { const d = ((h - smooth + 540) % 360) - 180, k = 1 - Math.exp(-dt / tau); smooth = (smooth + d * k + 360) % 360; }
   heading = smooth;
   drawHeading();
 }
@@ -557,13 +559,30 @@ function drawHeading() {
   if (dispH == null) dispH = h; else dispH += (((h - dispH) % 360) + 540) % 360 - 180;
   const rose = $('rose'); if (rose) rose.style.transform = `rotate(${-dispH}deg)`;
   const hd = $('hdTxt'); if (hd) hd.innerHTML = headSrc === 'gps' ? `${Math.round(h)}° ${dirName(h)}<small>GPS-riktning · uppdateras när du rör dig</small>` : `${Math.round(h)}° ${dirName(h)}<small>magnetisk kurs${lastRaw && lastRaw.alpha != null ? ` · sensor α ${Math.round(lastRaw.alpha)} β ${Math.round(lastRaw.beta || 0)} γ ${Math.round(lastRaw.gamma || 0)}` : ''}</small>`;
-  if (locMode === 2 && !rotPending && Math.abs((((-h - bearing()) % 360) + 540) % 360 - 180) > 0.4) {
-    rotPending = true;
-    requestAnimationFrame(() => { rotPending = false; if (locMode === 2 && heading != null) map.setBearing(-heading); });
-  }
+  if (locMode === 2) startRotLoop();
   updateArrow();
 }
-let rotPending = false;
+// Kartans vridning: lugnare än pilen. Små skakningar (under 8°) ignoreras, och kartan glider mjukt
+// mot nya riktningar i stället för att hoppa – ungefär som Google Maps.
+let rotLoop = false, rotMoving = false, rotT = 0;
+function startRotLoop() {
+  if (rotLoop) return;
+  rotLoop = true; rotT = performance.now();
+  const step = t => {
+    if (locMode !== 2 || heading == null) { rotLoop = false; rotMoving = false; return; }
+    const dt = Math.min(0.1, (t - rotT) / 1000); rotT = t;
+    const cur = bearing(), diff = (((-heading - cur) % 360) + 540) % 360 - 180;
+    if (!rotMoving && Math.abs(diff) > 8) rotMoving = true;          // börja vrida först vid tydlig ändring
+    if (rotMoving) {
+      let mv = diff * (1 - Math.exp(-dt / 0.3));                      // mjuk inbromsning
+      const max = 140 * dt; mv = Math.max(-max, Math.min(max, mv));  // högst 140° per sekund
+      map.setBearing(cur + mv);
+      if (Math.abs(diff) < 0.6) rotMoving = false;                     // framme: stå still igen
+    }
+    requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
 async function startCompass() {
   // iPhone (och nyare webbläsare) kräver tillstånd; Android ger oftast sensorerna direkt. Lyssna i alla fall – svarar inget kommer ett besked.
   try { if (window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission === 'function') await DeviceOrientationEvent.requestPermission(); } catch (e) {}
