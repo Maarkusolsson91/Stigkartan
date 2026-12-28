@@ -175,7 +175,10 @@ const ORDER = ['track','path','ski','sno','mx'];
 const LABEL = {track:'Skogsbilväg', path:'Stig', ski:'Skidspår', sno:'Skoterled', mx:'Motocross/enduro'};
 const NEW_C = '#e8141e', OSM_C = '#14a03c', MINE_C = '#ff8a00';
 
-const renderer = L.canvas({padding:0.5, tolerance:8}); // ett gemensamt ritlager; tolerance gör tunna linjer lättare att träffa med fingret
+const renderer = L.canvas({padding:0.7, tolerance:8}); // ett gemensamt ritlager; tolerance gör tunna linjer lättare att träffa med fingret
+// Ritlagret är så stort att det täcker skärmen i alla vinklar. Då behöver det inte ritas om för varje liten
+// vridning av kartan (det var det som gjorde vridningen hackig) – bara en gång när vridningen har stannat.
+{ const ge = renderer.getEvents; renderer.getEvents = function () { const ev = ge.call(this); if (ev.rotate) { const f = ev.rotate; let tm = 0; ev.rotate = function () { clearTimeout(tm); tm = setTimeout(() => this._map && f.call(this), 400); }; } return ev; }; }
 const map = L.map('map', {renderer, zoomControl:false, rotate:true, bearing:0, rotateControl:false, touchRotate:false, shiftKeyRotate:false, compassBearing:false, preferCanvas:true, zoomSnap:0, zoomDelta:0.5, wheelPxPerZoomLevel:120, bounceAtZoomLimits:false}).setView([61.227,14.04], 13);
 const base = {
   'OSM standard': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, className:'basemap', attribution:'© OpenStreetMap-bidragsgivare'}),
@@ -373,7 +376,7 @@ Object.values(base).forEach(l => l.setZIndex(0));
 overlays['Pister (OpenSnowMap)'].setZIndex(5);
 
 L.control.scale({imperial:false}).addTo(map);
-const VERSION = 'v32';
+const VERSION = 'v33';
 map.attributionControl.setPrefix('Stigkartan ' + VERSION);
 
 const $ = id => document.getElementById(id);
@@ -642,7 +645,7 @@ function startRotLoop() {
     const dt = Math.min(0.05, (t - rotT) / 1000); rotT = t;
     const cur = bearing(), diff = wrap(-heading - cur);
     const k = gyroOK && headSrc !== 'gps' ? 1 - Math.exp(-dt / 0.04) : 1 - Math.exp(-dt / 0.25);
-    if (Math.abs(diff) > 0.3) map.setBearing(cur + diff * k);
+    if (Math.abs(diff) > 0.08) map.setBearing(cur + diff * k);
     requestAnimationFrame(step);
   };
   requestAnimationFrame(step);
