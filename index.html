@@ -373,7 +373,7 @@ Object.values(base).forEach(l => l.setZIndex(0));
 overlays['Pister (OpenSnowMap)'].setZIndex(5);
 
 L.control.scale({imperial:false}).addTo(map);
-const VERSION = 'v31';
+const VERSION = 'v32';
 map.attributionControl.setPrefix('Stigkartan ' + VERSION);
 
 const $ = id => document.getElementById(id);
@@ -528,15 +528,14 @@ function rotM(a, b, g) {
 }
 // Riktningen = dit telefonens överkant pekar (påverkas inte av att man vickar telefonen åt sidan).
 // Bara när telefonen hålls nästan upprätt vägs kamerans riktning in, annars går överkanten inte att avläsa.
-function headVec(a, b, g, ang) {
-  const M = rotM(a, b, g), r = Math.PI / 180, ca = Math.cos(ang * r), sa = Math.sin(ang * r);
-  const tz = ca * M[1][2] + sa * M[0][2], u = Math.min(1, Math.max(0, (Math.abs(tz) - 0.9) / 0.09)), w = u * u * (3 - 2 * u);
+function headVecM(M, ang) {
+  const r = Math.PI / 180, ca = Math.cos(ang * r), sa = Math.sin(ang * r);
+  const tz = ca * M[1][2] + sa * M[0][2], u = Math.min(1, Math.max(0, (Math.abs(tz) - 0.95) / 0.045)), w = u * u * (3 - 2 * u);
   const v = [sa, ca, -w * Math.sign(tz || 1)];
-  const V = [0, 1].map(i => v[0] * M[0][i] + v[1] * M[1][i] + v[2] * M[2][i]);
-  return {M, v, V};
+  return [0, 1].map(i => v[0] * M[0][i] + v[1] * M[1][i] + v[2] * M[2][i]);
 }
 function tiltHeading(a, b, g, ang) {
-  const {V} = headVec(a, b, g, ang);
+  const V = headVecM(rotM(a, b, g), ang);
   if (Math.hypot(V[0], V[1]) < 0.15) return null;
   return (Math.atan2(V[0], V[1]) * 180 / Math.PI + 360) % 360;
 }
@@ -544,6 +543,37 @@ let lastRaw = null;
 // Riktningen byggs som i Google Maps: gyrot står för all snabb rörelse (följer handen direkt och står helt
 // still när telefonen är still), kompassen drar bara långsamt bort gyrots små fel. Utan gyro: bara utjämnad kompass.
 let gyroT = 0, gyroOK = false, compT = 0;
+// Olika telefoner/webbläsare rapporterar gyrots axlar och enheter olika. Appen lär sig därför själv hur gyrot
+// ska tolkas genom att jämföra det med hur telefonens läge faktiskt ändras. Tills det är klart används bara kompassen.
+const GMAPS = [r => [r.beta, r.gamma, r.alpha], r => [r.alpha, r.beta, r.gamma]];
+let gyroMap = (() => { try { const g = JSON.parse(ls.get('gyroMap') || 'null'); return g && g.v === 1 ? g : null; } catch (e) { return null; } })();
+let gCal = null, prevA = null, prevAT = 0, lastRate = null;
+let rateSum = [0, 0, 0, 0];
+function gyroLearn(A, now) {
+  // jämför läget med läget ~0,25 s tidigare och med gyrots medelvärde under samma tid (då tar bruset ut sig)
+  if (!prevA || !lastRate || now - prevAT > 600) { prevA = A; prevAT = now; rateSum = [0, 0, 0, 0]; return; }
+  if (now - prevAT < 250 || !rateSum[3]) return;
+  const dt = (now - prevAT) / 1000, P = prevA, rate = {alpha: rateSum[0] / rateSum[3], beta: rateSum[1] / rateSum[3], gamma: rateSum[2] / rateSum[3]};
+  prevA = A; prevAT = now; rateSum = [0, 0, 0, 0];
+  const W = (i, j) => P[i][0] * A[j][0] + P[i][1] * A[j][1] + P[i][2] * A[j][2];
+  const e = [(W(2, 1) - W(1, 2)) / 2 / dt, (W(0, 2) - W(2, 0)) / 2 / dt, (W(1, 0) - W(0, 1)) / 2 / dt];
+  if (Math.hypot(...e) < 0.25) return;   // bara tydliga rörelser lär appen något
+  if (!gCal) gCal = GMAPS.map(() => ({ec: [0, 0, 0], cc: [0, 0, 0], ee: [0, 0, 0], n: 0}));
+  GMAPS.forEach((f, m) => { const c = f(rate).map(x => x || 0), s = gCal[m]; s.n++;
+    for (let i = 0; i < 3; i++) { s.ec[i] += e[i] * c[i]; s.cc[i] += c[i] * c[i]; s.ee[i] += e[i] * e[i]; } });
+  if (gCal[0].n < 12) return;
+  // välj den tolkning där gyrot bäst förklarar lägesändringarna
+  const fit = gCal.map(s => { const k = s.ec.map((x, i) => s.cc[i] ? x / s.cc[i] : 0);
+    const res = s.ee.reduce((a, x, i) => a + x - k[i] * s.ec[i], 0), tot = s.ee.reduce((a, x) => a + x, 0);
+    const cor = s.ec.map((x, i) => s.cc[i] && s.ee[i] ? x / Math.sqrt(s.cc[i] * s.ee[i]) : 0);
+    return {k: k.map((x, i) => Math.abs(cor[i]) < 0.5 ? Math.abs(x) : x), q: 1 - res / tot}; });
+  const best = fit[0].q >= fit[1].q ? 0 : 1;
+  // enheten är antingen grader/s eller radianer/s – avrunda till rätt av dem (med rätt tecken per axel)
+  fit.forEach(f => { f.k = f.k.map(x => Math.sign(x) * (Math.abs(Math.log(Math.abs(x) / (Math.PI / 180))) < Math.abs(Math.log(Math.abs(x) || 1e-9)) ? Math.PI / 180 : 1)); });
+  if (gyroMap) { if (gCal[0].n > 120) { if (best !== gyroMap.m && fit[best].q > 0.7) gyroMap = {v: 1, m: best, k: fit[best].k}; gCal = null; } return; }
+  if (fit[best].q > 0.75 && fit[best].q - fit[1 - best].q > 0.25) { gyroMap = {v: 1, m: best, k: fit[best].k}; ls.set('gyroMap', JSON.stringify(gyroMap)); }
+  else if (gCal[0].n > 150) gCal = null;   // osäkert – börja om
+}
 function onOrient(e) {
   let h = null;
   const ang = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
@@ -551,6 +581,7 @@ function onOrient(e) {
   else if (e.absolute && typeof e.alpha === 'number') h = tiltHeading(e.alpha, e.beta || 0, e.gamma || 0, ang);  // Android
   if (h == null || isNaN(h)) return;
   lastRaw = e;
+  if (e.alpha != null) gyroLearn(rotM(e.alpha, e.beta || 0, e.gamma || 0), performance.now());
   if (headSrc === 'gps') return;
   gotHeading = true;
   const now = performance.now(), dt = Math.min(1, (now - (compT || now)) / 1000); compT = now;
@@ -565,16 +596,19 @@ function onOrient(e) {
   if (!gyroOK) { heading = smooth; drawHeading(); }
 }
 function onMotion(e) {
-  const r = e.rotationRate; if (!r || r.alpha == null || !lastRaw || headSrc === 'gps' || smooth == null) return;
+  const r = e.rotationRate; if (!r || r.alpha == null) return;
+  lastRate = r; rateSum[0] += r.alpha || 0; rateSum[1] += r.beta || 0; rateSum[2] += r.gamma || 0; rateSum[3]++;
+  if (!gyroMap || !lastRaw || headSrc === 'gps' || smooth == null) return;
   const now = performance.now(), dt = gyroT ? Math.min(0.1, (now - gyroT) / 1000) : 0; gyroT = now;
   const D = Math.PI / 180, ang = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
-  // exakt hur mycket riktningen (överkantens kurs) ändras av gyrots vridning just nu
-  const {M, v, V} = headVec(lastRaw.alpha || 0, lastRaw.beta || 0, lastRaw.gamma || 0, ang);
-  const w = [(r.beta || 0) * D, (r.gamma || 0) * D, r.alpha * D];
-  const c = [w[1] * v[2] - w[2] * v[1], w[2] * v[0] - w[0] * v[2], w[0] * v[1] - w[1] * v[0]];
-  const dV = [0, 1].map(i => c[0] * M[0][i] + c[1] * M[1][i] + c[2] * M[2][i]);
-  const n2 = V[0] * V[0] + V[1] * V[1]; if (n2 < 0.02) return;
-  smooth = (smooth + (V[1] * dV[0] - V[0] * dV[1]) / n2 / D * dt + 360) % 360;
+  // vrid telefonens nuvarande läge med gyrots rörelse och se hur mycket riktningen då ändras
+  const M = rotM(lastRaw.alpha || 0, lastRaw.beta || 0, lastRaw.gamma || 0);
+  const w = GMAPS[gyroMap.m](r).map((x, i) => (x || 0) * gyroMap.k[i] * dt);
+  const S = [[0, -w[2], w[1]], [w[2], 0, -w[0]], [-w[1], w[0], 0]];
+  const N = M.map((row, i) => row.map((x, k) => x - (S[i][0] * M[0][k] + S[i][1] * M[1][k] + S[i][2] * M[2][k])));
+  const V0 = headVecM(M, ang), V1 = headVecM(N, ang);
+  if (Math.hypot(...V0) < 0.15 || Math.hypot(...V1) < 0.15) return;
+  smooth = (smooth + wrap((Math.atan2(V1[0], V1[1]) - Math.atan2(V0[0], V0[1])) / D) + 360) % 360;
   heading = smooth; drawHeading();
 }
 let headSrc = ls.get('headSrc') === 'gps' ? 'gps' : 'compass';
@@ -592,7 +626,7 @@ function drawHeading() {
   const h = heading || 0;
   if (dispH == null) dispH = h; else dispH += (((h - dispH) % 360) + 540) % 360 - 180;
   const rose = $('rose'); if (rose) rose.style.transform = `rotate(${-dispH}deg)`;
-  const hd = $('hdTxt'); if (hd) hd.innerHTML = headSrc === 'gps' ? `${Math.round(h)}° ${dirName(h)}<small>GPS-riktning · uppdateras när du rör dig</small>` : `${Math.round(h)}° ${dirName(h)}<small>magnetisk kurs${lastRaw && lastRaw.alpha != null ? ` · sensor α ${Math.round(lastRaw.alpha)} β ${Math.round(lastRaw.beta || 0)} γ ${Math.round(lastRaw.gamma || 0)}` : ''}</small>`;
+  const hd = $('hdTxt'); if (hd) hd.innerHTML = headSrc === 'gps' ? `${Math.round(h)}° ${dirName(h)}<small>GPS-riktning · uppdateras när du rör dig</small>` : `${Math.round(h)}° ${dirName(h)}<small>magnetisk kurs · ${gyroMap ? (gyroOK ? 'gyro aktivt' : 'gyro inlärt') : 'gyro lär sig – vrid och luta telefonen lite'}${lastRaw && lastRaw.alpha != null ? ` · sensor α ${Math.round(lastRaw.alpha)} β ${Math.round(lastRaw.beta || 0)} γ ${Math.round(lastRaw.gamma || 0)}` : ''}</small>`;
   if (locMode === 2) startRotLoop();
   updateArrow();
 }
@@ -618,7 +652,7 @@ async function startCompass() {
   try { if (window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission === 'function') await DeviceOrientationEvent.requestPermission(); } catch (e) {}
   try { if (window.DeviceMotionEvent && typeof DeviceMotionEvent.requestPermission === 'function') await DeviceMotionEvent.requestPermission(); } catch (e) {}
   if (compassOn) return;
-  compassOn = true; gotHeading = false; smooth = null;
+  compassOn = true; gotHeading = false; smooth = null; prevA = null;
   if ('ondeviceorientationabsolute' in window) window.addEventListener('deviceorientationabsolute', onOrient);
   else window.addEventListener('deviceorientation', onOrient);
   window.addEventListener('devicemotion', onMotion);
