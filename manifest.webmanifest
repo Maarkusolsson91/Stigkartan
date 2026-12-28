@@ -1,6 +1,6 @@
 {
-  "name": "Älvdalen stigkarta",
-  "short_name": "Stigkarta",
+  "name": "Stigkartan",
+  "short_name": "Stigkartan",
   "description": "Stigar, skidspår, skoterleder och skogsbilvägar från OpenStreetMap",
   "start_url": "./",
   "scope": "./",
