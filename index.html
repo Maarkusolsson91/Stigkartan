@@ -373,7 +373,7 @@ Object.values(base).forEach(l => l.setZIndex(0));
 overlays['Pister (OpenSnowMap)'].setZIndex(5);
 
 L.control.scale({imperial:false}).addTo(map);
-const VERSION = 'v29';
+const VERSION = 'v30';
 map.attributionControl.setPrefix('Stigkartan ' + VERSION);
 
 const $ = id => document.getElementById(id);
@@ -464,7 +464,7 @@ $('bLoc').onclick = () => {
   if (!locStarted) { locStarted = true; first = true; map.locate({watch:true, enableHighAccuracy:true}); say('Söker din position…'); startCompass(); }
   locMode = locMode === 1 ? 2 : 1;
   if (locMode === 1) setBearingSmooth(0);
-  else if (heading != null) { rotTarget = -heading; startRotLoop(); }
+  else if (heading != null) { startRotLoop(); }
   setLocBtn();
   if (myPos) map.setView(myPos, Math.max(map.getZoom(), 15));
 };
@@ -532,6 +532,9 @@ function tiltHeading(a, b, g, ang) {
   return (Math.atan2(vx, vy) / r + 360) % 360;
 }
 let lastRaw = null;
+// Riktningen byggs som i Google Maps: gyrot står för all snabb rörelse (följer handen direkt och står helt
+// still när telefonen är still), kompassen drar bara långsamt bort gyrots små fel. Utan gyro: bara utjämnad kompass.
+let gyroT = 0, gyroOK = false, compT = 0;
 function onOrient(e) {
   let h = null;
   const ang = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
@@ -541,12 +544,30 @@ function onOrient(e) {
   lastRaw = e;
   if (headSrc === 'gps') return;
   gotHeading = true;
-  setHeading(h, 0.35);   // tidskonstant i sekunder
+  const now = performance.now(), dt = Math.min(1, (now - (compT || now)) / 1000); compT = now;
+  gyroOK = now - gyroT < 300;
+  if (smooth == null) smooth = h;
+  else {
+    const d = wrap(h - smooth);
+    // med gyro: kompassen rättar bara långsamt (1,5 s), men stora fel (t.ex. efter start) rättas snabbare
+    const tau = gyroOK ? (Math.abs(d) > 25 ? 0.4 : 1.5) : 0.3;
+    smooth = (smooth + d * (1 - Math.exp(-dt / tau)) + 360) % 360;
+  }
+  if (!gyroOK) { heading = smooth; drawHeading(); }
+}
+function onMotion(e) {
+  const r = e.rotationRate; if (!r || r.alpha == null || !lastRaw || headSrc === 'gps' || smooth == null) return;
+  const now = performance.now(), dt = gyroT ? Math.min(0.1, (now - gyroT) / 1000) : 0; gyroT = now;
+  const D = Math.PI / 180, b = (lastRaw.beta || 0) * D, g = (lastRaw.gamma || 0) * D;
+  // vridning runt lodlinjen = gyrots vinkelhastighet projicerad på "upp" uttryckt i telefonens axlar
+  const yaw = (r.beta || 0) * (-Math.cos(b) * Math.sin(g)) + (r.gamma || 0) * Math.sin(b) + r.alpha * Math.cos(b) * Math.cos(g);
+  smooth = (smooth - yaw * dt + 360) % 360;
+  heading = smooth; drawHeading();
 }
 let headSrc = ls.get('headSrc') === 'gps' ? 'gps' : 'compass';
 let lastHT = 0;
 function setHeading(h, tau) {
-  // jämna ut skakningar över tid, men gå kortaste vägen förbi norr
+  // jämna ut skakningar över tid, men gå kortaste vägen förbi norr (används för GPS-riktning)
   const now = performance.now(), dt = Math.min(1, (now - (lastHT || now)) / 1000); lastHT = now;
   if (smooth == null || !tau) smooth = h;
   else { const d = ((h - smooth + 540) % 360) - 180, k = 1 - Math.exp(-dt / tau); smooth = (smooth + d * k + 360) % 360; }
@@ -562,26 +583,19 @@ function drawHeading() {
   if (locMode === 2) startRotLoop();
   updateArrow();
 }
-// Kartans vridning – lugn som i Google Maps:
-// 1) Kartan har ett eget mål. Det flyttas bara när riktningen har ändrats mer än 12° och legat kvar i en
-//    tredjedels sekund – så skakningar och korta vickningar med handen ignoreras helt.
-// 2) Kartan rör sig mot målet som en dämpad fjäder: mjuk start, mjuk inbromsning, inga ryck och ingen översväng.
-let rotLoop = false, rotT = 0, rotTarget = null, rotVel = 0, devSince = 0;
-const wrap = d => ((d % 360) + 540) % 360 - 180;
+// Kartans vridning: följer riktningen direkt varje bildruta (riktningen är redan stabil tack vare gyrot).
+// Bara utan gyro läggs en mjuk efterföljning på, så att kompassbrus inte syns.
+let rotLoop = false, rotT = 0;
+function wrap(d) { return ((d % 360) + 540) % 360 - 180; }
 function startRotLoop() {
   if (rotLoop) return;
   rotLoop = true; rotT = performance.now();
-  if (rotTarget == null) rotTarget = bearing();
   const step = t => {
-    if (locMode !== 2 || heading == null) { rotLoop = false; rotVel = 0; rotTarget = null; return; }
+    if (locMode !== 2 || heading == null) { rotLoop = false; return; }
     const dt = Math.min(0.05, (t - rotT) / 1000); rotT = t;
-    const want = -heading, off = wrap(want - rotTarget);
-    if (Math.abs(off) > 12) { if (!devSince) devSince = t; if (t - devSince > 350) { rotTarget = want; devSince = 0; } }
-    else { devSince = 0; if (Math.abs(off) > 2) rotTarget += off * (1 - Math.exp(-dt / 2.5)); } // långsam efterjustering av små avvikelser
-    const cur = bearing(), diff = wrap(rotTarget - cur), w = 4.2;                 // fjäder (kritiskt dämpad)
-    rotVel += (w * w * diff - 2 * w * rotVel) * dt;
-    if (Math.abs(diff) < 0.15 && Math.abs(rotVel) < 0.3) rotVel = 0;
-    else map.setBearing(cur + rotVel * dt);
+    const cur = bearing(), diff = wrap(-heading - cur);
+    const k = gyroOK && headSrc !== 'gps' ? 1 - Math.exp(-dt / 0.04) : 1 - Math.exp(-dt / 0.25);
+    if (Math.abs(diff) > 0.3) map.setBearing(cur + diff * k);
     requestAnimationFrame(step);
   };
   requestAnimationFrame(step);
@@ -589,16 +603,18 @@ function startRotLoop() {
 async function startCompass() {
   // iPhone (och nyare webbläsare) kräver tillstånd; Android ger oftast sensorerna direkt. Lyssna i alla fall – svarar inget kommer ett besked.
   try { if (window.DeviceOrientationEvent && typeof DeviceOrientationEvent.requestPermission === 'function') await DeviceOrientationEvent.requestPermission(); } catch (e) {}
+  try { if (window.DeviceMotionEvent && typeof DeviceMotionEvent.requestPermission === 'function') await DeviceMotionEvent.requestPermission(); } catch (e) {}
   if (compassOn) return;
   compassOn = true; gotHeading = false; smooth = null;
   if ('ondeviceorientationabsolute' in window) window.addEventListener('deviceorientationabsolute', onOrient);
   else window.addEventListener('deviceorientation', onOrient);
+  window.addEventListener('devicemotion', onMotion);
   setTimeout(() => { if (compassOn && !gotHeading && headSrc === 'compass' && $('hdTxt')) $('hdTxt').innerHTML = '–<small>Telefonen ger ingen kompassriktning. Kontrollera att Chrome får använda rörelsesensorer (Webbplatsinställningar → Rörelsesensorer).</small>'; }, 2500);
 }
 function stopCompass() {
   if (locStarted) return; // pilen på kartan behöver kompassen så länge positionen visas
   compassOn = false; heading = null; dispH = null;
-  window.removeEventListener('deviceorientationabsolute', onOrient); window.removeEventListener('deviceorientation', onOrient);
+  window.removeEventListener('deviceorientationabsolute', onOrient); window.removeEventListener('deviceorientation', onOrient); window.removeEventListener('devicemotion', onMotion); gyroT = 0; gyroOK = false;
   updateArrow();
 }
 const ROSE = `<svg id="rose" class="rose needle-rose" viewBox="0 0 200 200" style="transition:transform .15s linear">
