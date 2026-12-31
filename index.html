@@ -116,6 +116,7 @@ input[type=checkbox],#panel input[type=checkbox]{flex:none;min-height:0!importan
 .leaflet-popup-content-wrapper{border-radius:12px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 .drawmode,.drawmode .leaflet-interactive{cursor:crosshair!important}
+.drawmode,.drawmode *{touch-action:none!important}
 #panel button.on:not(.res):not(.tgl){background:#e0141e;color:#fff;border-color:#e0141e}
 </style>
 </head>
@@ -380,7 +381,7 @@ Object.values(base).forEach(l => l.setZIndex(0));
 overlays['Pister (OpenSnowMap)'].setZIndex(5);
 
 L.control.scale({imperial:false}).addTo(map);
-const VERSION = 'v36';
+const VERSION = 'v37';
 map.attributionControl.setPrefix('Stigkartan ' + VERSION);
 
 const $ = id => document.getElementById(id);
