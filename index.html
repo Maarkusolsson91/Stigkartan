@@ -115,6 +115,8 @@ input[type=checkbox],#panel input[type=checkbox]{flex:none;min-height:0!importan
 .leaflet-popup-content td{padding:1px 6px 1px 0;vertical-align:top}
 .leaflet-popup-content-wrapper{border-radius:12px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.drawmode,.drawmode .leaflet-interactive{cursor:crosshair!important}
+#panel button.on:not(.res):not(.tgl){background:#e0141e;color:#fff;border-color:#e0141e}
 </style>
 </head>
 <body>
@@ -148,6 +150,7 @@ input[type=checkbox],#panel input[type=checkbox]{flex:none;min-height:0!importan
     <button class="tool" id="bSearch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><div><span>Sök plats</span><small>Hitta en sjö, by eller ett berg</small></div></button>
     <button class="tool" id="bMeas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.4 2.4 0 0 1 0-3.4l2.6-2.6a2.4 2.4 0 0 1 3.4 0ZM14.5 12.5l2-2M11.5 9.5l2-2M8.5 6.5l2-2M17.5 15.5l2-2"/></svg><div><span>Mät och planera tur</span><small>Längs stigar och leder, spara till Garmin</small></div></button>
     <button class="tool" id="bPick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19c3-1 4-5 7-6s6 1 9-3"/><circle cx="4" cy="19" r="2"/><circle cx="20" cy="10" r="2"/></svg><div><span>Bygg en runda</span><small>Tryck på stigarna du vill köra, spara rundan</small></div></button>
+    <button class="tool" id="bDraw"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21c2-6 5-3 7-7s1-7 5-8"/><path d="M15 6l3-3 3 3-3 3z"/></svg><div><span>Rita på fri hand</span><small>Rita ett spår med fingret och spara det</small></div></button>
     <button class="tool" id="bRound"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5"/></svg><div><span>Föreslå en runda</span><small>Välj längd, få en runda längs stigarna</small></div></button>
     <button class="tool" id="bMine"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="7" r="4"/><path d="M5.5 21a6.5 6.5 0 0 1 13 0"/></svg><div><span>Mina ändringar i OSM</span><small>Det du själv har ritat</small></div></button>
     <button class="tool" id="bHead"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2 19.5 21 12 17 4.5 21z"/></svg><div><span>Kompass och riktning</span><small>Välj kompass eller GPS för pilen</small></div></button>
@@ -377,7 +380,7 @@ Object.values(base).forEach(l => l.setZIndex(0));
 overlays['Pister (OpenSnowMap)'].setZIndex(5);
 
 L.control.scale({imperial:false}).addTo(map);
-const VERSION = 'v35';
+const VERSION = 'v36';
 map.attributionControl.setPrefix('Stigkartan ' + VERSION);
 
 const $ = id => document.getElementById(id);
@@ -393,6 +396,7 @@ let panelOwner = null;
 function showPanel(owner, html) {
   if (owner !== 'meas' && owner !== 'round' && measuring) setMeasure(false);
   if (owner !== 'pick' && picking) setPick(false);
+  if (owner !== 'draw' && drawing) setDraw(false);
   panelOwner = owner; panel.innerHTML = html; panel.hidden = false; }
 function hidePanel(owner) { if (!owner || panelOwner === owner) { panel.hidden = true; panelOwner = null; } }
 
@@ -746,9 +750,9 @@ function popupHtml(id, tg, title) {
     <a href="https://www.openstreetmap.org/edit?${typ}=${n}" target="_blank" rel="noopener">Redigera</a>`;
 }
 
-let measuring = false, picking = false;
+let measuring = false, picking = false, drawing = false;
 function tapPopup(layer, html) {
-  layer.on('click', e => { if (!measuring && !picking) L.popup().setLatLng(e.latlng).setContent(html()).openOn(map); });
+  layer.on('click', e => { if (!measuring && !picking && !drawing) L.popup().setLatLng(e.latlng).setContent(html()).openOn(map); });
   return layer;
 }
 
@@ -764,7 +768,7 @@ function setTile(id, list) {
     const s = T[k];
     const pl = L.polyline(lines, {renderer, color:s.color, weight:s.weight, opacity:.9, dashArray:s.dash, smoothFactor:1.5});
     pl.on('click', e => {
-      if (measuring || picking) return;
+      if (measuring || picking || drawing) return;
       const o = wayAt(e.latlng, k);
       if (o) L.popup().setLatLng(e.latlng).setContent(popupHtml(o.id, o.tg, o.tg.name || o.k.map(x => LABEL[x]).join(' + '))).openOn(map);
     });
@@ -1247,6 +1251,87 @@ map.on('click', async e => {
   }
   pickDraw();
 });
+
+// ---------- Rita på fri hand ----------
+const drawGroup = L.layerGroup().addTo(map);
+let drawStrokes = [], drawPen = true, drawName = '', drawLine = null, drawCur = null, drawPtrs = new Set();
+function drawPts() { const o = []; drawStrokes.forEach(st => st.forEach(q => o.push(q))); return o; }
+function drawRender() {
+  drawGroup.clearLayers();
+  const pts = drawPts();
+  drawLine = L.polyline(pts, {color:'#e0141e', weight:5, opacity:.9, lineCap:'round', lineJoin:'round', interactive:false}).addTo(drawGroup);
+  if (pts.length) L.circleMarker(pts[0], {radius:6, color:'#fff', weight:2, fillColor:'#e0141e', fillOpacity:1, interactive:false}).addTo(drawGroup);
+}
+function drawPanel() {
+  const pts = drawPts(), d = runLen(pts);
+  showPanel('draw', `<div>${pts.length > 1 ? `Spår: <b class="big">${km(d)}</b>` : 'Dra med fingret på kartan för att rita. Du kan lyfta fingret och fortsätta – spåret fortsätter där du slutade.'}</div>
+    <div class="row"><button id="dPen" class="${drawPen ? 'on' : ''}">${drawPen ? '✏️ Ritar' : '✋ Flyttar kartan'}</button><button id="dUndo">Ångra</button><button id="dClear">Rensa</button><button id="dDone">Klar</button></div>
+    ${pts.length > 1 ? `<div class="row"><input id="dName" value="${esc(drawName)}" placeholder="Namn på spåret"><button id="dSave">Spara</button>${canShare ? '<button id="dShare">Dela</button>' : ''}</div><div id="dMsg" style="font-size:13px;color:#555;margin-top:4px"></div>` : ''}`);
+  $('dPen').onclick = () => { drawPen = !drawPen; drawMode(); drawPanel(); };
+  $('dUndo').onclick = () => { drawStrokes.pop(); drawRender(); drawPanel(); };
+  $('dClear').onclick = () => { drawStrokes = []; drawRender(); drawPanel(); };
+  $('dDone').onclick = () => setDraw(false);
+  if (pts.length > 1) {
+    $('dName').oninput = e => drawName = e.target.value;
+    $('dSave').onclick = () => drawSave(false);
+    if (canShare) $('dShare').onclick = () => drawSave(true);
+  }
+}
+async function drawSave(share) {
+  const name = (drawName || '').trim() || 'Ritat spår ' + today();
+  const file = name.replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim().replace(/ /g, '-') + '.gpx';
+  const pts = drawPts().map(q => [r5(q[0]), r5(q[1])]);
+  const blob = new Blob([gpxXml([{name, segs:[pts]}])], {type:'application/gpx+xml'});
+  const msg = $('dMsg');
+  if (share) {
+    try { await navigator.share({files:[new File([blob], file, {type:'application/gpx+xml'})], title:name}); msg.textContent = 'Delat.'; }
+    catch (e) { if (e && e.name !== 'AbortError') msg.textContent = 'Kunde inte dela – tryck Spara i stället.'; }
+    return;
+  }
+  download(file, blob);
+  addTrack({id:newId(), name, type:'tur', created:Date.now(), segs:[pts], vis:true});
+  msg.textContent = `Sparat som ${file} i Hämtade filer och under Spår.`;
+}
+// när pennan är på: ett finger ritar, två fingrar zoomar som vanligt
+function drawMode() {
+  const on = drawing && drawPen;
+  if (on) map.dragging.disable(); else map.dragging.enable();
+  map.getContainer().classList.toggle('drawmode', on);
+}
+const mapEl = map.getContainer();
+const evLL = e => map.containerPointToLatLng(map.mouseEventToContainerPoint(e));
+mapEl.addEventListener('pointerdown', e => {
+  if (!drawing || !drawPen || e.target.closest('.leaflet-control, #panel')) return;
+  drawPtrs.add(e.pointerId);
+  if (drawPtrs.size > 1) { if (drawCur) { drawStrokes.pop(); drawCur = null; drawRender(); } return; }  // två fingrar = zooma, inte rita
+  const ll = evLL(e); drawCur = [[ll.lat, ll.lng]]; drawStrokes.push(drawCur);
+  drawLine.addLatLng(ll);
+  try { mapEl.setPointerCapture(e.pointerId); } catch (x) {}
+});
+mapEl.addEventListener('pointermove', e => {
+  if (!drawCur || drawPtrs.size !== 1) return;
+  const ll = evLL(e), l = drawCur[drawCur.length - 1];
+  const p0 = map.latLngToContainerPoint(l), p1 = map.latLngToContainerPoint(ll);
+  if (p0.distanceTo(p1) < 4) return;   // hoppa över små darrningar
+  drawCur.push([ll.lat, ll.lng]); drawLine.addLatLng(ll);
+});
+const drawEnd = e => {
+  drawPtrs.delete(e.pointerId);
+  if (!drawCur) return;
+  if (drawCur.length < 2) drawStrokes.pop();   // ett kort tryck ritar inget
+  drawCur = null; drawRender(); drawPanel();
+};
+mapEl.addEventListener('pointerup', drawEnd);
+mapEl.addEventListener('pointercancel', drawEnd);
+function setDraw(on) {
+  if (on && measuring) setMeasure(false);
+  if (on && picking) setPick(false);
+  drawing = on;
+  if (on) { if (!drawName) drawName = 'Ritat spår ' + today(); map.closePopup(); drawPen = true; drawRender(); drawPanel(); }
+  else { drawStrokes = []; drawCur = null; drawGroup.clearLayers(); hidePanel('draw'); }
+  drawMode();
+}
+$('bDraw').onclick = () => setDraw(!drawing);
 
 // ---------- Föreslå en runda ----------
 let roundKm = +(ls.get('roundKm') || 10), roundTry = 0, roundStart = null;
