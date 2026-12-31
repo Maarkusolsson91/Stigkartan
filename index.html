@@ -377,7 +377,7 @@ Object.values(base).forEach(l => l.setZIndex(0));
 overlays['Pister (OpenSnowMap)'].setZIndex(5);
 
 L.control.scale({imperial:false}).addTo(map);
-const VERSION = 'v34';
+const VERSION = 'v35';
 map.attributionControl.setPrefix('Stigkartan ' + VERSION);
 
 const $ = id => document.getElementById(id);
@@ -1101,7 +1101,8 @@ function measDraw(msg) {
 }
 // ---------- Bygg en runda: tryck på stigar, varje tryck markerar stigen fram till nästa korsning ----------
 const pickGroup = L.layerGroup().addTo(map);
-let pickSegs = [], pickBusy = false, pickName = '', pickRoute = null;
+let pickSegs = [], pickBusy = false, pickName = '', pickRoute = null, pickEnds = {};
+const gapCache = new Map();
 const nbrs = id => { const a = net.adj.get(id) || [], o = []; for (let i = 0; i < a.length; i += 2) if (!o.includes(a[i])) o.push(a[i]); return o; };
 // närmaste stigbit (mellan två punkter i nätet) till där man tryckte
 function nearestEdge(ll, maxM) {
@@ -1139,8 +1140,8 @@ function segmentAt(u, v) {
 }
 // sätt ihop bitarna i den ordning man tryckte; vänd dem så de hänger ihop, fyll ev. glapp längs stigarna
 function pickChain() {
-  const out = [], gaps = [];
-  let lastId = null;
+  const out = [], gaps = [], fills = [];
+  let lastId = null, startId = null;
   pickSegs.forEach((sg, i) => {
     let ids = sg.ids;
     if (i === 0) {
@@ -1154,24 +1155,29 @@ function pickChain() {
     else if (ids[0] !== lastId) {
       const L0 = net.nodes.get(lastId), a = net.nodes.get(ids[0]), b = net.nodes.get(ids[ids.length - 1]);
       if (map.distance(L0, b) < map.distance(L0, a)) ids = ids.slice().reverse();
-      const r = route(L.latLng(L0), L.latLng(net.nodes.get(ids[0])), null, 60, 40);
-      const g = r ? r.slice(1, -1) : [L0, net.nodes.get(ids[0])];
-      gaps.push(g); g.forEach(q => out.push(q));
+      const gk = lastId + '>' + ids[0];
+      if (!gapCache.has(gk)) { const r = route(L.latLng(L0), L.latLng(net.nodes.get(ids[0])), null, 60, 40); gapCache.set(gk, r ? r.slice(1, -1) : null); }
+      const g = gapCache.get(gk);
+      if (g) g.forEach(q => out.push(q));          // hänger ihop via stigar man inte tryckt på – tas med som vanlig röd linje
+      else { const st = [L0, net.nodes.get(ids[0])]; gaps.push(st); st.forEach(q => out.push(q)); }  // ingen väg alls – rak prickad linje
+      fills.push(g || []);
     }
     ids.forEach(id => { const q = net.nodes.get(id), l = out[out.length - 1]; if (!l || l[0] !== q[0] || l[1] !== q[1]) out.push(q); });
+    if (i === 0) startId = ids[0];
     lastId = ids[ids.length - 1];
   });
-  return {pts:out, gaps};
+  return {pts:out, gaps, fills, startId, endId:lastId};
 }
 function pickDraw(msg) {
   pickGroup.clearLayers();
-  const ch = pickChain(); pickRoute = ch.pts;
+  const ch = pickChain(); pickRoute = ch.pts; pickEnds = ch;
   ch.gaps.forEach(g => L.polyline(g, {color:'#e0141e', weight:4, opacity:.8, dashArray:'2 8', lineCap:'round', interactive:false}).addTo(pickGroup));
+  ch.fills.forEach(g => g.length > 1 && L.polyline(g, {color:'#e0141e', weight:6, opacity:.9, lineCap:'round', lineJoin:'round', interactive:false}).addTo(pickGroup));
   pickSegs.forEach(sg => L.polyline(sg.p, {color:'#e0141e', weight:6, opacity:.9, lineCap:'round', lineJoin:'round', interactive:false}).addTo(pickGroup));
   if (ch.pts.length) L.circleMarker(ch.pts[0], {radius:6, color:'#fff', weight:2, fillColor:'#e0141e', fillOpacity:1, interactive:false}).addTo(pickGroup);
   const d = runLen(ch.pts), closed = ch.pts.length > 2 && map.distance(ch.pts[0], ch.pts[ch.pts.length - 1]) < 30;
   showPanel('pick', `<div>${msg || (pickSegs.length ? `Runda: <b class="big">${km(d)}</b> · ${pickSegs.length} ${pickSegs.length === 1 ? 'bit' : 'bitar'}${closed ? ' · sluten' : ''}` : 'Tryck på stigarna du vill köra. Varje tryck markerar stigen fram till nästa korsning. Tryck på en röd bit igen för att ta bort den.')}</div>
-    ${ch.gaps.length ? '<div style="font-size:13px;color:#555;margin-top:4px">Prickat: bitarna hänger inte ihop, så där följer rundan närmaste väg mellan dem.</div>' : ''}
+    ${ch.gaps.length ? '<div style="font-size:13px;color:#555;margin-top:4px">Prickat: hittade ingen stig mellan bitarna, så där går rundan rakt.</div>' : ''}
     <div class="row"><button id="pUndo">Ångra</button><button id="pClear">Rensa</button><button id="pDone">Klar</button></div>
     ${pickSegs.length ? `<div class="row"><input id="pName" value="${esc(pickName)}" placeholder="Namn på rundan"><button id="pSave">Spara</button>${canShare ? '<button id="pShare">Dela</button>' : ''}</div><div id="pMsg" style="font-size:13px;color:#555;margin-top:4px"></div>` : ''}`);
   if (pickSegs.length) {
@@ -1206,24 +1212,39 @@ function setPick(on) {
     if (!pickName) pickName = 'Runda ' + today();
     map.closePopup(); pickDraw();
     if (map.getZoom() < 13) map.setZoom(14);
-    const c = map.getCenter(); ensureNet(c, c).catch(() => {});
+    pickEnsure(map.getCenter()).catch(() => {});
   } else { pickSegs = []; pickRoute = null; pickGroup.clearLayers(); hidePanel('pick'); }
 }
 $('bPick').onclick = () => setPick(!picking);
+// Hämtar stigarna i ett stort område (ca 7 × 7 km) på en gång, så att det inte behövs nya hämtningar för varje tryck
+let pickLoad = null;
+function pickEnsure(ll) {
+  const m = 0.004, mx = m * 2;
+  if (net.boxes.some(x => x[0] <= ll.lat - m && x[1] <= ll.lng - mx && x[2] >= ll.lat + m && x[3] >= ll.lng + mx)) return Promise.resolve();
+  if (pickLoad) return pickLoad.then(() => pickEnsure(ll));
+  const S = Math.floor((ll.lat - 0.03) / 0.01) * 0.01, W = Math.floor((ll.lng - 0.06) / 0.02) * 0.02;
+  pickLoad = ensureBox(S, W, S + 0.07, W + 0.14).finally(() => { pickLoad = null; gapCache.clear(); });
+  return pickLoad;
+}
 map.on('click', async e => {
   if (!picking || pickBusy) return;
   const ll = e.latlng, maxM = 30 * 40075016 * Math.cos(ll.lat * Math.PI / 180) / Math.pow(2, map.getZoom() + 8);
   pickBusy = true;
   const slow = setTimeout(() => picking && pickDraw('Hämtar stigarna här…'), 300);
   let err = false;
-  try { await ensureNet(ll, ll); } catch (x) { err = true; }
+  try { await pickEnsure(ll); } catch (x) { err = true; }
   clearTimeout(slow); pickBusy = false;
   if (!picking) return;
   if (err) return pickDraw('Kunde inte hämta stigarna (ingen kontakt med OSM-servern). Försök igen.');
   const ed = nearestEdge(ll, Math.max(12, maxM));
   if (!ed) return pickDraw(pickSegs.length ? undefined : 'Ingen stig precis där – tryck mitt på en stig eller zooma in.');
   const sg = segmentAt(ed[0], ed[1]), i = pickSegs.findIndex(x => x.key === sg.key);
-  if (i >= 0) pickSegs.splice(i, 1); else pickSegs.push(sg);
+  if (i >= 0) pickSegs.splice(i, 1);
+  else {
+    // lägg biten i den ände av rundan som den hänger ihop med
+    const touches = id => sg.ids[0] === id || sg.ids[sg.ids.length - 1] === id;
+    if (pickSegs.length > 1 && !touches(pickEnds.endId) && touches(pickEnds.startId)) pickSegs.unshift(sg); else pickSegs.push(sg);
+  }
   pickDraw();
 });
 
