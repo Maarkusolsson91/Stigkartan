@@ -381,7 +381,7 @@ Object.values(base).forEach(l => l.setZIndex(0));
 overlays['Pister (OpenSnowMap)'].setZIndex(5);
 
 L.control.scale({imperial:false}).addTo(map);
-const VERSION = 'v37';
+const VERSION = 'v38';
 map.attributionControl.setPrefix('Stigkartan ' + VERSION);
 
 const $ = id => document.getElementById(id);
@@ -1104,9 +1104,98 @@ function measDraw(msg) {
   $('mClear').onclick = () => { if (measBusy) return; measPts = []; measLegs = []; measDraw(); };
   $('mDone').onclick = () => setMeasure(false);
 }
+// ---------- GPX-spår i nätet (för Bygg en runda) ----------
+// Synliga GPX-spår läggs in som extra stigar. Där ett spår går längs en stig som redan finns (eller ett annat spår)
+// hoppas den biten över, så att bara en linje blir kvar. Jämnast spår först, så det rakaste spåret vinner.
+const gpxMerged = {ids:[], splits:[]};
+let gpxNext = -1;
+function netAddNode(id, q) {
+  const ck = Math.floor(q[0] / GLA) + ':' + Math.floor(q[1] / GLO); let arr = net.grid.get(ck); if (!arr) net.grid.set(ck, arr = []); arr.push(id);
+  net.nodes.set(id, q); net.good.add(id); net.adj.set(id, []);
+}
+function netLink(u, v, w) { net.adj.get(u).push(v, w); net.adj.get(v).push(u, w); }
+function netUnlink(u, v) {
+  for (const [a, b] of [[u, v], [v, u]]) { const ar = net.adj.get(a); if (!ar) continue; for (let i = ar.length - 2; i >= 0; i -= 2) if (ar[i] === b) ar.splice(i, 2); }
+}
+function edgeW(u, v) { const ar = net.adj.get(u) || []; for (let i = 0; i < ar.length; i += 2) if (ar[i] === v) return ar[i + 1]; return null; }
+function nodeNear(q, maxM) {
+  const ci = Math.floor(q[0] / GLA), cj = Math.floor(q[1] / GLO); let best = null, bd = maxM;
+  for (let i = ci - 1; i <= ci + 1; i++) for (let j = cj - 1; j <= cj + 1; j++) for (const id of net.grid.get(i + ':' + j) || []) {
+    const p = net.nodes.get(id); if (!p || !(net.adj.get(id) || []).length) continue;
+    const d = map.distance(q, p); if (d < bd) { bd = d; best = id; }
+  }
+  return best;
+}
+function gpxUnmerge() {
+  const gone = new Set(gpxMerged.ids);
+  for (const id of gpxMerged.ids) {
+    for (const v of nbrs(id)) if (!gone.has(v)) netUnlink(id, v);
+    const q = net.nodes.get(id); if (q) { const arr = net.grid.get(Math.floor(q[0] / GLA) + ':' + Math.floor(q[1] / GLO)); if (arr) { const k = arr.indexOf(id); if (k >= 0) arr.splice(k, 1); } }
+    net.nodes.delete(id); net.adj.delete(id); net.good.delete(id);
+  }
+  for (const [u, v, w] of gpxMerged.splits.reverse()) if (net.nodes.has(u) && net.nodes.has(v)) netLink(u, v, w);
+  gpxMerged.ids = []; gpxMerged.splits = [];
+}
+// koppla en spårände till nätet: närmaste punkt, annars dela närmaste stigbit
+function gpxAttach(id, q) {
+  const n = nodeNear(q, 20);
+  if (n != null && n !== id) return netLink(id, n, map.distance(q, net.nodes.get(n)));
+  const e = nearestEdge(L.latLng(q[0], q[1]), 20); if (!e) return;
+  const [u, v] = e, a = net.nodes.get(u), b = net.nodes.get(v), w = edgeW(u, v) ?? map.distance(a, b);
+  const kx = Math.cos(q[0] * Math.PI / 180), dx = (b[1] - a[1]) * kx, dy = b[0] - a[0], L2 = dx * dx + dy * dy;
+  const t = L2 ? Math.max(0.02, Math.min(0.98, ((q[1] - a[1]) * kx * dx + (q[0] - a[0]) * dy) / L2)) : 0.5;
+  const x = gpxNext--; netAddNode(x, [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]); gpxMerged.ids.push(x);
+  netUnlink(u, v); netLink(u, x, w * t); netLink(x, v, w * (1 - t)); gpxMerged.splits.push([u, v, w]);
+  netLink(id, x, map.distance(q, net.nodes.get(x)));
+}
+function simplifyM(pts, tol) {  // Douglas–Peucker i meter
+  if (pts.length < 3) return pts.slice();
+  const kx = Math.cos(pts[0][0] * Math.PI / 180) * 111320, ky = 111320, keep = new Uint8Array(pts.length); keep[0] = keep[pts.length - 1] = 1;
+  const st = [[0, pts.length - 1]];
+  while (st.length) {
+    const [i0, i1] = st.pop(), ax = pts[i0][1] * kx, ay = pts[i0][0] * ky, bx = pts[i1][1] * kx - ax, by = pts[i1][0] * ky - ay, L = Math.hypot(bx, by) || 1;
+    let md = 0, mi = -1;
+    for (let i = i0 + 1; i < i1; i++) { const d = Math.abs((pts[i][1] * kx - ax) * by - (pts[i][0] * ky - ay) * bx) / L; if (d > md) { md = d; mi = i; } }
+    if (md > tol) { keep[mi] = 1; st.push([i0, mi], [mi, i1]); }
+  }
+  return pts.filter((_, i) => keep[i]);
+}
+function gpxMerge() {
+  gpxUnmerge();
+  const inBox = q => net.boxes.some(x => q[0] >= x[0] && q[1] >= x[1] && q[0] <= x[2] && q[1] <= x[3]);
+  const segs = [];
+  for (const t of tracks) if (t.vis && t.segs) for (const sg of t.segs) {
+    // tunna ut till var ~8:e meter och bara där stignätet är hämtat
+    const r = []; for (const q of sg) { const p = [q[0], q[1]]; if (!inBox(p)) { if (r.length > 1) segs.push(r.splice(0)); else r.length = 0; continue; } if (!r.length || map.distance(r[r.length - 1], p) >= 8) r.push(p); }
+    if (r.length > 1) segs.push(r);
+  }
+  // jämnast först: hur mycket längre spåret är än en utslätad version av det
+  segs.forEach(p => { const sm = runLen(simplifyM(p, 6)); p.jit = sm ? runLen(p) / sm : 9; });
+  segs.sort((a, b) => a.jit - b.jit);
+  let added = 0;
+  for (const p of segs) {
+    const cov = p.map(q => !!nearestEdge(L.latLng(q[0], q[1]), 14));
+    let i = 0;
+    while (i < p.length) {
+      if (cov[i]) { i++; continue; }
+      let j = i; while (j + 1 < p.length && !cov[j + 1]) j++;
+      const run = p.slice(i, j + 1);
+      if (runLen(run) >= 40) {
+        const ids = run.map(q => { const id = gpxNext--; netAddNode(id, q); gpxMerged.ids.push(id); return id; });
+        for (let k = 1; k < ids.length; k++) netLink(ids[k - 1], ids[k], map.distance(run[k - 1], run[k]));
+        gpxAttach(ids[0], i > 0 ? p[i - 1] : run[0]);
+        gpxAttach(ids[ids.length - 1], j < p.length - 1 ? p[j + 1] : run[run.length - 1]);
+        added++;
+      }
+      i = j + 1;
+    }
+  }
+  return added;
+}
+
 // ---------- Bygg en runda: tryck på stigar, varje tryck markerar stigen fram till nästa korsning ----------
 const pickGroup = L.layerGroup().addTo(map);
-let pickSegs = [], pickBusy = false, pickName = '', pickRoute = null, pickEnds = {};
+let pickSegs = [], pickBusy = false, pickName = '', pickRoute = null, pickEnds = {}, pickGpx = 0;
 const gapCache = new Map();
 const nbrs = id => { const a = net.adj.get(id) || [], o = []; for (let i = 0; i < a.length; i += 2) if (!o.includes(a[i])) o.push(a[i]); return o; };
 // närmaste stigbit (mellan två punkter i nätet) till där man tryckte
@@ -1181,7 +1270,7 @@ function pickDraw(msg) {
   pickSegs.forEach(sg => L.polyline(sg.p, {color:'#e0141e', weight:6, opacity:.9, lineCap:'round', lineJoin:'round', interactive:false}).addTo(pickGroup));
   if (ch.pts.length) L.circleMarker(ch.pts[0], {radius:6, color:'#fff', weight:2, fillColor:'#e0141e', fillOpacity:1, interactive:false}).addTo(pickGroup);
   const d = runLen(ch.pts), closed = ch.pts.length > 2 && map.distance(ch.pts[0], ch.pts[ch.pts.length - 1]) < 30;
-  showPanel('pick', `<div>${msg || (pickSegs.length ? `Runda: <b class="big">${km(d)}</b> · ${pickSegs.length} ${pickSegs.length === 1 ? 'bit' : 'bitar'}${closed ? ' · sluten' : ''}` : 'Tryck på stigarna du vill köra. Varje tryck markerar stigen fram till nästa korsning. Tryck på en röd bit igen för att ta bort den.')}</div>
+  showPanel('pick', `<div>${msg || (pickSegs.length ? `Runda: <b class="big">${km(d)}</b> · ${pickSegs.length} ${pickSegs.length === 1 ? 'bit' : 'bitar'}${closed ? ' · sluten' : ''}` : 'Tryck på stigarna du vill köra. Varje tryck markerar stigen fram till nästa korsning. Tryck på en röd bit igen för att ta bort den.' + (pickGpx ? ' Dina synliga GPX-spår går också att trycka på.' : tracks.some(t => t.vis) ? '' : ' Vill du använda GPX-spår: visa dem under Spår först.'))}</div>
     ${ch.gaps.length ? '<div style="font-size:13px;color:#555;margin-top:4px">Prickat: hittade ingen stig mellan bitarna, så där går rundan rakt.</div>' : ''}
     <div class="row"><button id="pUndo">Ångra</button><button id="pClear">Rensa</button><button id="pDone">Klar</button></div>
     ${pickSegs.length ? `<div class="row"><input id="pName" value="${esc(pickName)}" placeholder="Namn på rundan"><button id="pSave">Spara</button>${canShare ? '<button id="pShare">Dela</button>' : ''}</div><div id="pMsg" style="font-size:13px;color:#555;margin-top:4px"></div>` : ''}`);
@@ -1217,8 +1306,8 @@ function setPick(on) {
     if (!pickName) pickName = 'Runda ' + today();
     map.closePopup(); pickDraw();
     if (map.getZoom() < 13) map.setZoom(14);
-    pickEnsure(map.getCenter()).catch(() => {});
-  } else { pickSegs = []; pickRoute = null; pickGroup.clearLayers(); hidePanel('pick'); }
+    const c0 = map.getCenter(); pickEnsure(c0).catch(() => {}).then(() => { if (picking && !gpxMerged.ids.length) { pickGpx = gpxMerge(); if (!pickSegs.length) pickDraw(); } });
+  } else { pickSegs = []; pickRoute = null; pickGroup.clearLayers(); hidePanel('pick'); gpxUnmerge(); pickGpx = 0; gapCache.clear(); }
 }
 $('bPick').onclick = () => setPick(!picking);
 // Hämtar stigarna i ett stort område (ca 7 × 7 km) på en gång, så att det inte behövs nya hämtningar för varje tryck
