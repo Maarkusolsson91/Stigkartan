@@ -149,9 +149,7 @@ input[type=checkbox],#panel input[type=checkbox]{flex:none;min-height:0!importan
   </section>
   <section class="dsec" id="tVerk" hidden>
     <button class="tool" id="bSearch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><div><span>Sök plats</span><small>Hitta en sjö, by eller ett berg</small></div></button>
-    <button class="tool" id="bMeas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.4 2.4 0 0 1 0-3.4l2.6-2.6a2.4 2.4 0 0 1 3.4 0ZM14.5 12.5l2-2M11.5 9.5l2-2M8.5 6.5l2-2M17.5 15.5l2-2"/></svg><div><span>Mät och planera tur</span><small>Längs stigar och leder, spara till Garmin</small></div></button>
-    <button class="tool" id="bPick"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19c3-1 4-5 7-6s6 1 9-3"/><circle cx="4" cy="19" r="2"/><circle cx="20" cy="10" r="2"/></svg><div><span>Bygg en runda</span><small>Tryck på stigarna du vill köra, spara rundan</small></div></button>
-    <button class="tool" id="bDraw"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21c2-6 5-3 7-7s1-7 5-8"/><path d="M15 6l3-3 3 3-3 3z"/></svg><div><span>Rita på fri hand</span><small>Rita ett spår med fingret och spara det</small></div></button>
+    <button class="tool" id="bMeas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.3 15.3a2.4 2.4 0 0 1 0 3.4l-2.6 2.6a2.4 2.4 0 0 1-3.4 0L2.7 8.7a2.4 2.4 0 0 1 0-3.4l2.6-2.6a2.4 2.4 0 0 1 3.4 0ZM14.5 12.5l2-2M11.5 9.5l2-2M8.5 6.5l2-2M17.5 15.5l2-2"/></svg><div><span>Planera tur</span><small>Tryck på stigar, sätt punkter eller rita – spara till Garmin</small></div></button>
     <button class="tool" id="bRound"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5"/></svg><div><span>Föreslå en runda</span><small>Välj längd, få en runda längs stigarna</small></div></button>
     <button class="tool" id="bMine"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="7" r="4"/><path d="M5.5 21a6.5 6.5 0 0 1 13 0"/></svg><div><span>Mina ändringar i OSM</span><small>Det du själv har ritat</small></div></button>
     <button class="tool" id="bHead"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2 19.5 21 12 17 4.5 21z"/></svg><div><span>Kompass och riktning</span><small>Välj kompass eller GPS för pilen</small></div></button>
@@ -381,7 +379,7 @@ Object.values(base).forEach(l => l.setZIndex(0));
 overlays['Pister (OpenSnowMap)'].setZIndex(5);
 
 L.control.scale({imperial:false}).addTo(map);
-const VERSION = 'v38';
+const VERSION = 'v40';
 map.attributionControl.setPrefix('Stigkartan ' + VERSION);
 
 const $ = id => document.getElementById(id);
@@ -395,9 +393,7 @@ const panel = $('panel');
 L.DomEvent.disableClickPropagation(panel);
 let panelOwner = null;
 function showPanel(owner, html) {
-  if (owner !== 'meas' && owner !== 'round' && measuring) setMeasure(false);
-  if (owner !== 'pick' && picking) setPick(false);
-  if (owner !== 'draw' && drawing) setDraw(false);
+  if (owner !== 'plan' && owner !== 'round' && planning) setPlan(false);
   panelOwner = owner; panel.innerHTML = html; panel.hidden = false; }
 function hidePanel(owner) { if (!owner || panelOwner === owner) { panel.hidden = true; panelOwner = null; } }
 
@@ -751,9 +747,9 @@ function popupHtml(id, tg, title) {
     <a href="https://www.openstreetmap.org/edit?${typ}=${n}" target="_blank" rel="noopener">Redigera</a>`;
 }
 
-let measuring = false, picking = false, drawing = false;
+let measuring = false;
 function tapPopup(layer, html) {
-  layer.on('click', e => { if (!measuring && !picking && !drawing) L.popup().setLatLng(e.latlng).setContent(html()).openOn(map); });
+  layer.on('click', e => { if (!measuring) L.popup().setLatLng(e.latlng).setContent(html()).openOn(map); });
   return layer;
 }
 
@@ -769,7 +765,7 @@ function setTile(id, list) {
     const s = T[k];
     const pl = L.polyline(lines, {renderer, color:s.color, weight:s.weight, opacity:.9, dashArray:s.dash, smoothFactor:1.5});
     pl.on('click', e => {
-      if (measuring || picking || drawing) return;
+      if (measuring) return;
       const o = wayAt(e.latlng, k);
       if (o) L.popup().setLatLng(e.latlng).setContent(popupHtml(o.id, o.tg, o.tg.name || o.k.map(x => LABEL[x]).join(' + '))).openOn(map);
     });
@@ -1083,27 +1079,6 @@ function route(a, b, used, snap = 150, pref = 40) {
   out.cost = dist.get(sb.id);
   return out;
 }
-function measDraw(msg) {
-  measGroup.clearLayers();
-  measLegs.forEach(l => L.polyline(l.p, {color:'#111', weight:3, opacity:.85, dashArray:l.on ? null : '1 6', lineCap:'round', interactive:false}).addTo(measGroup));
-  measPts.forEach(p => L.circleMarker(p, {radius:5, color:'#fff', weight:2, fillColor:'#111', fillOpacity:1, interactive:false}).addTo(measGroup));
-  const d = measLegs.reduce((a, l) => a + runLen(l.p), 0);
-  const off = follow && measLegs.some(l => !l.on);
-  showPanel('meas', `<div>${msg || (measPts.length < 2 ? 'Tryck på kartan där du vill mäta, punkt för punkt.' : `Avstånd: <b class="big">${km(d)}</b>`)}</div>
-    ${off ? '<div style="font-size:13px;color:#555;margin-top:4px">Prickad del: hittade ingen väg eller stig där, så den mäts rakt.</div>' : ''}
-    <label><input type="checkbox" id="mFollow" ${follow ? 'checked' : ''}> Följ stigar och leder</label>
-    <div class="row"><button id="mUndo">Ångra</button><button id="mClear">Rensa</button><button id="mDone">Klar</button></div>
-    ${measLegs.length ? `<div class="row"><input id="mName" value="${esc(tourName)}" placeholder="Namn på turen"><button id="mSave">Spara GPX</button>${canShare ? '<button id="mShare">Dela</button>' : ''}</div><div id="mMsg" style="font-size:13px;color:#555;margin-top:4px"></div>` : ''}`);
-  if (measLegs.length) {
-    $('mName').oninput = e => tourName = e.target.value;
-    $('mSave').onclick = () => saveTour(false);
-    if (canShare) $('mShare').onclick = () => saveTour(true);
-  }
-  $('mFollow').onchange = e => { follow = e.target.checked; ls.set('follow', follow ? '1' : '0'); };
-  $('mUndo').onclick = () => { if (measBusy) return; measPts.pop(); measLegs.pop(); measDraw(); };
-  $('mClear').onclick = () => { if (measBusy) return; measPts = []; measLegs = []; measDraw(); };
-  $('mDone').onclick = () => setMeasure(false);
-}
 // ---------- GPX-spår i nätet (för Bygg en runda) ----------
 // Synliga GPX-spår läggs in som extra stigar. Där ett spår går längs en stig som redan finns (eller ett annat spår)
 // hoppas den biten över, så att bara en linje blir kvar. Jämnast spår först, så det rakaste spåret vinner.
@@ -1118,9 +1093,10 @@ function netUnlink(u, v) {
   for (const [a, b] of [[u, v], [v, u]]) { const ar = net.adj.get(a); if (!ar) continue; for (let i = ar.length - 2; i >= 0; i -= 2) if (ar[i] === b) ar.splice(i, 2); }
 }
 function edgeW(u, v) { const ar = net.adj.get(u) || []; for (let i = 0; i < ar.length; i += 2) if (ar[i] === v) return ar[i + 1]; return null; }
-function nodeNear(q, maxM) {
+function nodeNear(q, maxM, skip) {
   const ci = Math.floor(q[0] / GLA), cj = Math.floor(q[1] / GLO); let best = null, bd = maxM;
   for (let i = ci - 1; i <= ci + 1; i++) for (let j = cj - 1; j <= cj + 1; j++) for (const id of net.grid.get(i + ':' + j) || []) {
+    if (skip && skip.has(id)) continue;
     const p = net.nodes.get(id); if (!p || !(net.adj.get(id) || []).length) continue;
     const d = map.distance(q, p); if (d < bd) { bd = d; best = id; }
   }
@@ -1137,10 +1113,10 @@ function gpxUnmerge() {
   gpxMerged.ids = []; gpxMerged.splits = [];
 }
 // koppla en spårände till nätet: närmaste punkt, annars dela närmaste stigbit
-function gpxAttach(id, q) {
-  const n = nodeNear(q, 20);
-  if (n != null && n !== id) return netLink(id, n, map.distance(q, net.nodes.get(n)));
-  const e = nearestEdge(L.latLng(q[0], q[1]), 20); if (!e) return;
+function gpxAttach(id, q, own) {
+  const n = nodeNear(q, 25, own);
+  if (n != null) return netLink(id, n, map.distance(q, net.nodes.get(n)));
+  const e = nearestEdge(L.latLng(q[0], q[1]), 25, own); if (!e) return;
   const [u, v] = e, a = net.nodes.get(u), b = net.nodes.get(v), w = edgeW(u, v) ?? map.distance(a, b);
   const kx = Math.cos(q[0] * Math.PI / 180), dx = (b[1] - a[1]) * kx, dy = b[0] - a[0], L2 = dx * dx + dy * dy;
   const t = L2 ? Math.max(0.02, Math.min(0.98, ((q[1] - a[1]) * kx * dx + (q[0] - a[0]) * dy) / L2)) : 0.5;
@@ -1155,7 +1131,8 @@ function simplifyM(pts, tol) {  // Douglas–Peucker i meter
   while (st.length) {
     const [i0, i1] = st.pop(), ax = pts[i0][1] * kx, ay = pts[i0][0] * ky, bx = pts[i1][1] * kx - ax, by = pts[i1][0] * ky - ay, L = Math.hypot(bx, by) || 1;
     let md = 0, mi = -1;
-    for (let i = i0 + 1; i < i1; i++) { const d = Math.abs((pts[i][1] * kx - ax) * by - (pts[i][0] * ky - ay) * bx) / L; if (d > md) { md = d; mi = i; } }
+    const deg = Math.hypot(bx, by) < 1e-6;
+    for (let i = i0 + 1; i < i1; i++) { const d = deg ? Math.hypot(pts[i][1] * kx - ax, pts[i][0] * ky - ay) : Math.abs((pts[i][1] * kx - ax) * by - (pts[i][0] * ky - ay) * bx) / L; if (d > md) { md = d; mi = i; } }
     if (md > tol) { keep[mi] = 1; st.push([i0, mi], [mi, i1]); }
   }
   return pts.filter((_, i) => keep[i]);
@@ -1183,8 +1160,9 @@ function gpxMerge() {
       if (runLen(run) >= 40) {
         const ids = run.map(q => { const id = gpxNext--; netAddNode(id, q); gpxMerged.ids.push(id); return id; });
         for (let k = 1; k < ids.length; k++) netLink(ids[k - 1], ids[k], map.distance(run[k - 1], run[k]));
-        gpxAttach(ids[0], i > 0 ? p[i - 1] : run[0]);
-        gpxAttach(ids[ids.length - 1], j < p.length - 1 ? p[j + 1] : run[run.length - 1]);
+        const own = new Set(ids);
+        gpxAttach(ids[0], i > 0 ? p[i - 1] : run[0], own);
+        gpxAttach(ids[ids.length - 1], j < p.length - 1 ? p[j + 1] : run[run.length - 1], own);
         added++;
       }
       i = j + 1;
@@ -1193,18 +1171,16 @@ function gpxMerge() {
   return added;
 }
 
-// ---------- Bygg en runda: tryck på stigar, varje tryck markerar stigen fram till nästa korsning ----------
-const pickGroup = L.layerGroup().addTo(map);
-let pickSegs = [], pickBusy = false, pickName = '', pickRoute = null, pickEnds = {}, pickGpx = 0;
-const gapCache = new Map();
 const nbrs = id => { const a = net.adj.get(id) || [], o = []; for (let i = 0; i < a.length; i += 2) if (!o.includes(a[i])) o.push(a[i]); return o; };
+
 // närmaste stigbit (mellan två punkter i nätet) till där man tryckte
-function nearestEdge(ll, maxM) {
+function nearestEdge(ll, maxM, skip) {
   const kx = Math.cos(ll.lat * Math.PI / 180), ci = Math.floor(ll.lat / GLA), cj = Math.floor(ll.lng / GLO);
   let best = null, bd = Infinity;
   for (let i = ci - 1; i <= ci + 1; i++) for (let j = cj - 1; j <= cj + 1; j++) {
     const arr = net.grid.get(i + ':' + j); if (!arr) continue;
     for (const u of arr) for (const v of nbrs(u)) {
+      if (skip && (skip.has(u) || skip.has(v))) continue;
       const a = net.nodes.get(u), b = net.nodes.get(v); if (!a || !b) continue;
       const ax = (a[1] - ll.lng) * kx, ay = a[0] - ll.lat, bx = (b[1] - ll.lng) * kx, by = b[0] - ll.lat;
       const dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy, t = L2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L2)) : 0;
@@ -1214,6 +1190,7 @@ function nearestEdge(ll, maxM) {
   }
   return best && bd <= maxM ? best : null;
 }
+
 // följ stigen åt båda hållen tills den delar sig (korsning) eller tar slut
 function segmentAt(u, v) {
   const walk = (prev, cur, stop) => {
@@ -1232,63 +1209,154 @@ function segmentAt(u, v) {
   const p = ids.map(id => net.nodes.get(id));
   return {key, ids, p, len:runLen(p)};
 }
-// sätt ihop bitarna i den ordning man tryckte; vänd dem så de hänger ihop, fyll ev. glapp längs stigarna
-function pickChain() {
-  const out = [], gaps = [], fills = [];
-  let lastId = null, startId = null;
-  pickSegs.forEach((sg, i) => {
-    let ids = sg.ids;
-    if (i === 0) {
-      const nx = pickSegs[1];
-      if (nx && (ids[0] === nx.ids[0] || ids[0] === nx.ids[nx.ids.length - 1])) ids = ids.slice().reverse();
-      else if (nx && !(ids[ids.length - 1] === nx.ids[0] || ids[ids.length - 1] === nx.ids[nx.ids.length - 1])) {
-        const e = net.nodes.get(ids[ids.length - 1]), s0 = net.nodes.get(ids[0]), n0 = net.nodes.get(nx.ids[0]), n1 = net.nodes.get(nx.ids[nx.ids.length - 1]);
-        if (Math.min(map.distance(s0, n0), map.distance(s0, n1)) < Math.min(map.distance(e, n0), map.distance(e, n1))) ids = ids.slice().reverse();
-      }
-    } else if (ids[ids.length - 1] === lastId) ids = ids.slice().reverse();
-    else if (ids[0] !== lastId) {
-      const L0 = net.nodes.get(lastId), a = net.nodes.get(ids[0]), b = net.nodes.get(ids[ids.length - 1]);
-      if (map.distance(L0, b) < map.distance(L0, a)) ids = ids.slice().reverse();
-      const gk = lastId + '>' + ids[0];
-      if (!gapCache.has(gk)) { const r = route(L.latLng(L0), L.latLng(net.nodes.get(ids[0])), null, 60, 40); gapCache.set(gk, r ? r.slice(1, -1) : null); }
-      const g = gapCache.get(gk);
-      if (g) g.forEach(q => out.push(q));          // hänger ihop via stigar man inte tryckt på – tas med som vanlig röd linje
-      else { const st = [L0, net.nodes.get(ids[0])]; gaps.push(st); st.forEach(q => out.push(q)); }  // ingen väg alls – rak prickad linje
-      fills.push(g || []);
-    }
-    ids.forEach(id => { const q = net.nodes.get(id), l = out[out.length - 1]; if (!l || l[0] !== q[0] || l[1] !== q[1]) out.push(q); });
-    if (i === 0) startId = ids[0];
-    lastId = ids[ids.length - 1];
-  });
-  return {pts:out, gaps, fills, startId, endId:lastId};
+
+// Hämtar stigarna i ett stort område (ca 7 × 7 km) på en gång, så att det inte behövs nya hämtningar för varje tryck
+let pickLoad = null;
+const gapCache = new Map();
+function pickEnsure(ll) {
+  const m = 0.004, mx = m * 2;
+  if (net.boxes.some(x => x[0] <= ll.lat - m && x[1] <= ll.lng - mx && x[2] >= ll.lat + m && x[3] >= ll.lng + mx)) return Promise.resolve();
+  if (pickLoad) return pickLoad.then(() => pickEnsure(ll));
+  const S = Math.floor((ll.lat - 0.03) / 0.01) * 0.01, W = Math.floor((ll.lng - 0.06) / 0.02) * 0.02;
+  pickLoad = ensureBox(S, W, S + 0.07, W + 0.14).finally(() => { pickLoad = null; gapCache.clear(); if (planning) planDraw(); });
+  return pickLoad;
 }
-function pickDraw(msg) {
-  pickGroup.clearLayers();
-  const ch = pickChain(); pickRoute = ch.pts; pickEnds = ch;
-  ch.gaps.forEach(g => L.polyline(g, {color:'#e0141e', weight:4, opacity:.8, dashArray:'2 8', lineCap:'round', interactive:false}).addTo(pickGroup));
-  ch.fills.forEach(g => g.length > 1 && L.polyline(g, {color:'#e0141e', weight:6, opacity:.9, lineCap:'round', lineJoin:'round', interactive:false}).addTo(pickGroup));
-  pickSegs.forEach(sg => L.polyline(sg.p, {color:'#e0141e', weight:6, opacity:.9, lineCap:'round', lineJoin:'round', interactive:false}).addTo(pickGroup));
-  if (ch.pts.length) L.circleMarker(ch.pts[0], {radius:6, color:'#fff', weight:2, fillColor:'#e0141e', fillOpacity:1, interactive:false}).addTo(pickGroup);
-  const d = runLen(ch.pts), closed = ch.pts.length > 2 && map.distance(ch.pts[0], ch.pts[ch.pts.length - 1]) < 30;
-  showPanel('pick', `<div>${msg || (pickSegs.length ? `Runda: <b class="big">${km(d)}</b> · ${pickSegs.length} ${pickSegs.length === 1 ? 'bit' : 'bitar'}${closed ? ' · sluten' : ''}` : 'Tryck på stigarna du vill köra. Varje tryck markerar stigen fram till nästa korsning. Tryck på en röd bit igen för att ta bort den.' + (pickGpx ? ' Dina synliga GPX-spår går också att trycka på.' : tracks.some(t => t.vis) ? '' : ' Vill du använda GPX-spår: visa dem under Spår först.'))}</div>
-    ${ch.gaps.length ? '<div style="font-size:13px;color:#555;margin-top:4px">Prickat: hittade ingen stig mellan bitarna, så där går rundan rakt.</div>' : ''}
-    <div class="row"><button id="pUndo">Ångra</button><button id="pClear">Rensa</button><button id="pDone">Klar</button></div>
-    ${pickSegs.length ? `<div class="row"><input id="pName" value="${esc(pickName)}" placeholder="Namn på rundan"><button id="pSave">Spara</button>${canShare ? '<button id="pShare">Dela</button>' : ''}</div><div id="pMsg" style="font-size:13px;color:#555;margin-top:4px"></div>` : ''}`);
-  if (pickSegs.length) {
-    $('pName').oninput = e => pickName = e.target.value;
-    $('pSave').onclick = () => pickSave(false);
-    if (canShare) $('pShare').onclick = () => pickSave(true);
+
+// ---------- Planera tur: tre sätt att bygga samma tur ----------
+//  Stigbitar – tryck på en stig, den markeras fram till nästa korsning
+//  Punkter   – tryck där du vill passera, vägen följer stigarna dit
+//  Rita      – rita med fingret
+// Allt hamnar i samma tur, så man kan blanda sätten. Synliga GPX-spår fungerar som stigar.
+const planGroup = L.layerGroup().addTo(map);
+let planning = false, planItems = [], planMode = ['seg', 'pt', 'draw'].includes(ls.get('planMode')) ? ls.get('planMode') : 'seg';
+let planBusy = false, planName = '', planRoute = [], planEnds = {}, planGpx = 0, planExtra = null;
+let drawPen = true;
+const drawPtrs = new Set();
+const SNAP_M = 40;   // så långt från en stig kan man trycka och ändå hamna på stigen
+const tapTol = ll => Math.max(SNAP_M, 25 * 40075016 * Math.cos(ll.lat * Math.PI / 180) / Math.pow(2, map.getZoom() + 8));
+function projOn(e, q) {   // punkten på stigbiten e=[u,v] närmast q
+  const a = net.nodes.get(e[0]), b = net.nodes.get(e[1]), kx = Math.cos(q[0] * Math.PI / 180);
+  const dx = (b[1] - a[1]) * kx, dy = b[0] - a[0], L2 = dx * dx + dy * dy;
+  const t = L2 ? Math.max(0, Math.min(1, ((q[1] - a[1]) * kx * dx + (q[0] - a[0]) * dy) / L2)) : 0;
+  return [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+}
+// kortaste väg i nätet från flera möjliga startpunkter till flera möjliga mål (med startkostnad/slutkostnad)
+function netPath(srcs, dsts, limit) {
+  const dist = new Map(), prev = new Map(), h = [];
+  const push = x => { h.push(x); let i = h.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (h[p][0] <= h[i][0]) break; [h[p], h[i]] = [h[i], h[p]]; i = p; } };
+  const pop = () => { const top = h[0], last = h.pop(); if (h.length) { h[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < h.length && h[l][0] < h[m][0]) m = l; if (r < h.length && h[r][0] < h[m][0]) m = r; if (m === i) break; [h[m], h[i]] = [h[i], h[m]]; i = m; } } return top; };
+  for (const [id, c] of srcs) if (net.adj.has(id) && c < (dist.get(id) ?? Infinity)) { dist.set(id, c); push([c, id]); }
+  const want = new Map(dsts.map(([id, c]) => [id, c])); let best = null, bc = Infinity;
+  while (h.length) {
+    const [d, u] = pop();
+    if (d > (dist.get(u) ?? Infinity)) continue;
+    if (d >= bc || d > limit) break;
+    if (want.has(u) && d + want.get(u) < bc) { bc = d + want.get(u); best = u; }
+    const ad = net.adj.get(u) || [];
+    for (let i = 0; i < ad.length; i += 2) { const v = ad[i], nd = d + ad[i + 1]; if (nd < (dist.get(v) ?? Infinity)) { dist.set(v, nd); prev.set(v, u); push([nd, v]); } }
   }
-  $('pUndo').onclick = () => { if (pickBusy) return; pickSegs.pop(); pickDraw(); };
-  $('pClear').onclick = () => { if (pickBusy) return; pickSegs = []; pickDraw(); };
-  $('pDone').onclick = () => setPick(false);
+  if (best == null) return null;
+  const ids = []; for (let u = best; u !== undefined; u = prev.get(u)) ids.push(u);
+  return ids.reverse();
 }
-async function pickSave(share) {
-  const name = (pickName || '').trim() || 'Runda ' + today();
+// varifrån en anslutning kan starta / vart den ska: en punkt i nätet, en punkt på en stigbit eller en fri punkt
+function ends(x) {
+  if (x.id != null) return [[x.id, 0]];
+  const e = x.e || nearestEdge(L.latLng(x.q[0], x.q[1]), SNAP_M);
+  return e ? e.map(id => [id, map.distance(x.q, net.nodes.get(id))]) : [];
+}
+function connect(from, to, follow) {
+  const key = JSON.stringify([from.id ?? from.q, to.id ?? to.q, follow]);
+  if (gapCache.has(key)) return gapCache.get(key);
+  let res = null;
+  if (follow) {
+    const s = ends(from), d = ends(to);
+    if (s.length && d.length) {
+      const ids = netPath(s, d, map.distance(from.q, to.q) * 8 + 4000);
+      if (ids) res = {p:[from.q, ...ids.map(id => net.nodes.get(id)), to.q], on:true};
+    }
+  }
+  if (!res) res = {p:[from.q, to.q], on:!follow};
+  gapCache.set(key, res);
+  return res;
+}
+const itemPos = it => it.k === 'seg' ? null : it.k === 'pt' ? it.q : it.p[0];
+// bygg ihop turen av alla delar i den ordning de lades till
+function planBuild() {
+  const out = [], legs = [], dots = [];
+  let cur = null, startId = null;
+  const add = (p, solid) => { p.forEach(q => { const l = out[out.length - 1]; if (!l || l[0] !== q[0] || l[1] !== q[1]) out.push(q); }); if (solid) legs.push(p); else dots.push(p); };
+  planItems.forEach((it, i) => {
+    if (it.k === 'seg') {
+      let ids = it.ids;
+      const A = net.nodes.get(ids[0]), B = net.nodes.get(ids[ids.length - 1]);
+      if (!cur) {
+        const nx = planItems[i + 1];
+        if (nx && nx.k === 'seg') {
+          const ne = [nx.ids[0], nx.ids[nx.ids.length - 1]];
+          if (ne.includes(ids[0]) && !ne.includes(ids[ids.length - 1])) ids = ids.slice().reverse();
+          else if (!ne.includes(ids[ids.length - 1])) { const n0 = net.nodes.get(ne[0]), n1 = net.nodes.get(ne[1]); if (Math.min(map.distance(A, n0), map.distance(A, n1)) < Math.min(map.distance(B, n0), map.distance(B, n1))) ids = ids.slice().reverse(); }
+        } else if (nx) { const q = itemPos(nx); if (map.distance(A, q) < map.distance(B, q)) ids = ids.slice().reverse(); }
+        startId = ids[0];
+      } else if (cur.id === ids[ids.length - 1]) ids = ids.slice().reverse();
+      else if (cur.id !== ids[0]) {
+        if (map.distance(cur.q, B) < map.distance(cur.q, A)) ids = ids.slice().reverse();
+        const c = connect(cur, {id:ids[0], q:net.nodes.get(ids[0])}, true); add(c.p, c.on);
+      }
+      add(ids.map(id => net.nodes.get(id)), true);
+      cur = {id:ids[ids.length - 1], q:net.nodes.get(ids[ids.length - 1])};
+    } else if (it.k === 'pt') {
+      const to = {q:it.q, e:it.e};
+      if (!cur) add([it.q], true);
+      else { const c = connect(cur, to, it.on); add(c.p, c.on); }
+      cur = to;
+    } else {
+      if (cur) add([cur.q, it.p[0]], true);
+      add(it.p, true);
+      cur = {q:it.p[it.p.length - 1]};
+    }
+  });
+  return {pts:out, legs, dots, startId, endId:cur && cur.id};
+}
+function planDraw(msg) {
+  if (!planning) return;
+  planGroup.clearLayers();
+  const b = planBuild(); planRoute = b.pts; planEnds = b;
+  const st = {color:'#e0141e', weight:6, opacity:.9, lineCap:'round', lineJoin:'round', interactive:false};
+  b.legs.forEach(p => p.length > 1 && L.polyline(p, st).addTo(planGroup));
+  b.dots.forEach(p => L.polyline(p, {...st, weight:4, opacity:.8, dashArray:'2 9'}).addTo(planGroup));
+  planItems.forEach(it => it.k === 'pt' && L.circleMarker(it.q, {radius:5, color:'#fff', weight:2, fillColor:'#e0141e', fillOpacity:1, interactive:false}).addTo(planGroup));
+  if (b.pts.length) L.circleMarker(b.pts[0], {radius:7, color:'#fff', weight:2, fillColor:'#111', fillOpacity:1, interactive:false}).addTo(planGroup);
+  const d = runLen(b.pts), closed = b.pts.length > 2 && map.distance(b.pts[0], b.pts[b.pts.length - 1]) < 30;
+  const help = {seg:'Tryck på stigarna du vill köra. Varje tryck markerar stigen fram till nästa korsning. Tryck på en röd bit igen för att ta bort den.',
+    pt:'Tryck där turen ska gå. Vägen följer stigarna mellan punkterna. Trycker du en bit bredvid en stig hamnar punkten på stigen.',
+    draw:'Dra med fingret för att rita. Lyfter du fingret fortsätter spåret där du slutade. Två fingrar zoomar.'}[planMode];
+  const gpxTxt = planGpx ? ' Dina synliga GPX-spår räknas som stigar.' : '';
+  showPanel('plan', `<div class="row mseg">${[['seg', 'Stigbitar'], ['pt', 'Punkter'], ['draw', 'Rita']].map(([k, t]) => `<button data-m="${k}" class="${planMode === k ? 'on' : ''}">${t}</button>`).join('')}</div>
+    <div style="margin-top:6px">${msg || (b.pts.length > 1 ? `Tur: <b class="big">${km(d)}</b>${closed ? ' · sluten runda' : ''}` : help + gpxTxt)}</div>
+    ${b.dots.length ? '<div style="font-size:13px;color:#555;margin-top:4px">Prickat: hittade ingen stig där, så den biten går rakt.</div>' : ''}
+    ${planMode === 'pt' ? `<label><input type="checkbox" id="mFollow" ${follow ? 'checked' : ''}> Följ stigar och leder</label>` : ''}
+    <div class="row">${planMode === 'draw' ? `<button id="dPen" class="${drawPen ? 'on' : ''}">${drawPen ? '✏️ Ritar' : '✋ Flyttar'}</button>` : ''}<button id="mUndo">Ångra</button><button id="mClear">Rensa</button><button id="mDone">Klar</button></div>
+    ${b.pts.length > 1 ? `<div class="row"><input id="mName" value="${esc(planName)}" placeholder="Namn på turen"><button id="mSave">Spara</button>${canShare ? '<button id="mShare">Dela</button>' : ''}</div><div id="mMsg" style="font-size:13px;color:#555;margin-top:4px"></div>` : ''}`);
+  panel.querySelectorAll('.mseg button').forEach(bt => bt.onclick = () => { planMode = bt.dataset.m; ls.set('planMode', planMode); drawMode(); planDraw(); });
+  if ($('mFollow')) $('mFollow').onchange = e => { follow = e.target.checked; ls.set('follow', follow ? '1' : '0'); };
+  if ($('dPen')) $('dPen').onclick = () => { drawPen = !drawPen; drawMode(); planDraw(); };
+  $('mUndo').onclick = () => { if (planBusy) return; planItems.pop(); planDraw(); };
+  $('mClear').onclick = () => { if (planBusy) return; planItems = []; planDraw(); };
+  $('mDone').onclick = () => setPlan(false);
+  if (b.pts.length > 1) {
+    $('mName').oninput = e => planName = e.target.value;
+    $('mSave').onclick = () => planSave(false);
+    if (canShare) $('mShare').onclick = () => planSave(true);
+  }
+  if (planExtra) planExtra();
+}
+async function planSave(share) {
+  const name = (planName || '').trim() || 'Tur ' + today();
   const file = name.replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim().replace(/ /g, '-') + '.gpx';
-  const pts = pickRoute.map(q => [r5(q[0]), r5(q[1])]);
+  const pts = planRoute.map(q => [r5(q[0]), r5(q[1])]);
   const blob = new Blob([gpxXml([{name, segs:[pts]}])], {type:'application/gpx+xml'});
-  const msg = $('pMsg');
+  const msg = $('mMsg');
   if (share) {
     try { await navigator.share({files:[new File([blob], file, {type:'application/gpx+xml'})], title:name}); msg.textContent = 'Delad.'; }
     catch (e) { if (e && e.name !== 'AbortError') msg.textContent = 'Kunde inte dela – tryck Spara i stället.'; }
@@ -1298,130 +1366,120 @@ async function pickSave(share) {
   addTrack({id:newId(), name, type:'tur', created:Date.now(), segs:[pts], vis:true});
   msg.textContent = `Sparad som ${file} i Hämtade filer och under Spår.`;
 }
-function setPick(on) {
-  if (on && measuring) setMeasure(false);
-  picking = on;
-  map.getContainer().style.cursor = on ? 'pointer' : '';
+function planReady() {   // hämta stigar runt kartan och lägg in synliga GPX-spår
+  return pickEnsure(map.getCenter()).catch(() => {}).then(() => {
+    if (planning && !gpxMerged.ids.length) { planGpx = gpxMerge(); gapCache.clear(); planDraw(); }
+  });
+}
+function setPlan(on) {
+  planning = measuring = on;
+  $('bMeas').classList.toggle('on', on);
   if (on) {
-    if (!pickName) pickName = 'Runda ' + today();
-    map.closePopup(); pickDraw();
+    if (!planName) planName = 'Tur ' + today();
+    map.closePopup(); planExtra = null; planDraw(); planReady();
     if (map.getZoom() < 13) map.setZoom(14);
-    const c0 = map.getCenter(); pickEnsure(c0).catch(() => {}).then(() => { if (picking && !gpxMerged.ids.length) { pickGpx = gpxMerge(); if (!pickSegs.length) pickDraw(); } });
-  } else { pickSegs = []; pickRoute = null; pickGroup.clearLayers(); hidePanel('pick'); gpxUnmerge(); pickGpx = 0; gapCache.clear(); }
+  } else {
+    planItems = []; planRoute = []; planExtra = null; inkPts && inkClear(); planGroup.clearLayers(); hidePanel('plan');
+    gpxUnmerge(); planGpx = 0; gapCache.clear();
+  }
+  drawMode();
 }
-$('bPick').onclick = () => setPick(!picking);
-// Hämtar stigarna i ett stort område (ca 7 × 7 km) på en gång, så att det inte behövs nya hämtningar för varje tryck
-let pickLoad = null;
-function pickEnsure(ll) {
-  const m = 0.004, mx = m * 2;
-  if (net.boxes.some(x => x[0] <= ll.lat - m && x[1] <= ll.lng - mx && x[2] >= ll.lat + m && x[3] >= ll.lng + mx)) return Promise.resolve();
-  if (pickLoad) return pickLoad.then(() => pickEnsure(ll));
-  const S = Math.floor((ll.lat - 0.03) / 0.01) * 0.01, W = Math.floor((ll.lng - 0.06) / 0.02) * 0.02;
-  pickLoad = ensureBox(S, W, S + 0.07, W + 0.14).finally(() => { pickLoad = null; gapCache.clear(); });
-  return pickLoad;
-}
+const setMeasure = setPlan;
+$('bMeas').onclick = () => setPlan(!planning);
 map.on('click', async e => {
-  if (!picking || pickBusy) return;
-  const ll = e.latlng, maxM = 30 * 40075016 * Math.cos(ll.lat * Math.PI / 180) / Math.pow(2, map.getZoom() + 8);
-  pickBusy = true;
-  const slow = setTimeout(() => picking && pickDraw('Hämtar stigarna här…'), 300);
+  if (!planning || planBusy || planMode === 'draw') return;
+  const ll = e.latlng;
+  planBusy = true;
+  const slow = setTimeout(() => planDraw('Hämtar stigarna här…'), 300);
   let err = false;
   try { await pickEnsure(ll); } catch (x) { err = true; }
-  clearTimeout(slow); pickBusy = false;
-  if (!picking) return;
-  if (err) return pickDraw('Kunde inte hämta stigarna (ingen kontakt med OSM-servern). Försök igen.');
-  const ed = nearestEdge(ll, Math.max(12, maxM));
-  if (!ed) return pickDraw(pickSegs.length ? undefined : 'Ingen stig precis där – tryck mitt på en stig eller zooma in.');
-  const sg = segmentAt(ed[0], ed[1]), i = pickSegs.findIndex(x => x.key === sg.key);
-  if (i >= 0) pickSegs.splice(i, 1);
-  else {
-    // lägg biten i den ände av rundan som den hänger ihop med
-    const touches = id => sg.ids[0] === id || sg.ids[sg.ids.length - 1] === id;
-    if (pickSegs.length > 1 && !touches(pickEnds.endId) && touches(pickEnds.startId)) pickSegs.unshift(sg); else pickSegs.push(sg);
+  clearTimeout(slow); planBusy = false;
+  if (!planning) return;
+  if (planMode === 'seg') {
+    if (err) return planDraw('Kunde inte hämta stigarna (ingen kontakt med OSM-servern). Försök igen.');
+    const ed = nearestEdge(ll, tapTol(ll));
+    if (!ed) return planDraw('Ingen stig precis där – tryck närmare en stig eller zooma in.');
+    const sg = segmentAt(ed[0], ed[1]), i = planItems.findIndex(x => x.k === 'seg' && x.key === sg.key);
+    if (i >= 0) planItems.splice(i, 1);
+    else {
+      sg.k = 'seg';
+      const touches = id => sg.ids[0] === id || sg.ids[sg.ids.length - 1] === id;
+      // lägg biten i den ände av turen som den hänger ihop med
+      if (planItems.length > 1 && planEnds.startId != null && !touches(planEnds.endId) && touches(planEnds.startId)) planItems.unshift(sg); else planItems.push(sg);
+    }
+  } else {
+    const q = [ll.lat, ll.lng], ed = follow && !err ? nearestEdge(ll, tapTol(ll)) : null;
+    planItems.push(ed ? {k:'pt', q:projOn(ed, q), e:ed, on:follow} : {k:'pt', q, e:null, on:follow});
   }
-  pickDraw();
+  planDraw();
 });
-
-// ---------- Rita på fri hand ----------
-const drawGroup = L.layerGroup().addTo(map);
-let drawStrokes = [], drawPen = true, drawName = '', drawLine = null, drawCur = null, drawPtrs = new Set();
-function drawPts() { const o = []; drawStrokes.forEach(st => st.forEach(q => o.push(q))); return o; }
-function drawRender() {
-  drawGroup.clearLayers();
-  const pts = drawPts();
-  drawLine = L.polyline(pts, {color:'#e0141e', weight:5, opacity:.9, lineCap:'round', lineJoin:'round', interactive:false}).addTo(drawGroup);
-  if (pts.length) L.circleMarker(pts[0], {radius:6, color:'#fff', weight:2, fillColor:'#e0141e', fillOpacity:1, interactive:false}).addTo(drawGroup);
-}
-function drawPanel() {
-  const pts = drawPts(), d = runLen(pts);
-  showPanel('draw', `<div>${pts.length > 1 ? `Spår: <b class="big">${km(d)}</b>` : 'Dra med fingret på kartan för att rita. Du kan lyfta fingret och fortsätta – spåret fortsätter där du slutade.'}</div>
-    <div class="row"><button id="dPen" class="${drawPen ? 'on' : ''}">${drawPen ? '✏️ Ritar' : '✋ Flyttar kartan'}</button><button id="dUndo">Ångra</button><button id="dClear">Rensa</button><button id="dDone">Klar</button></div>
-    ${pts.length > 1 ? `<div class="row"><input id="dName" value="${esc(drawName)}" placeholder="Namn på spåret"><button id="dSave">Spara</button>${canShare ? '<button id="dShare">Dela</button>' : ''}</div><div id="dMsg" style="font-size:13px;color:#555;margin-top:4px"></div>` : ''}`);
-  $('dPen').onclick = () => { drawPen = !drawPen; drawMode(); drawPanel(); };
-  $('dUndo').onclick = () => { drawStrokes.pop(); drawRender(); drawPanel(); };
-  $('dClear').onclick = () => { drawStrokes = []; drawRender(); drawPanel(); };
-  $('dDone').onclick = () => setDraw(false);
-  if (pts.length > 1) {
-    $('dName').oninput = e => drawName = e.target.value;
-    $('dSave').onclick = () => drawSave(false);
-    if (canShare) $('dShare').onclick = () => drawSave(true);
-  }
-}
-async function drawSave(share) {
-  const name = (drawName || '').trim() || 'Ritat spår ' + today();
-  const file = name.replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim().replace(/ /g, '-') + '.gpx';
-  const pts = drawPts().map(q => [r5(q[0]), r5(q[1])]);
-  const blob = new Blob([gpxXml([{name, segs:[pts]}])], {type:'application/gpx+xml'});
-  const msg = $('dMsg');
-  if (share) {
-    try { await navigator.share({files:[new File([blob], file, {type:'application/gpx+xml'})], title:name}); msg.textContent = 'Delat.'; }
-    catch (e) { if (e && e.name !== 'AbortError') msg.textContent = 'Kunde inte dela – tryck Spara i stället.'; }
-    return;
-  }
-  download(file, blob);
-  addTrack({id:newId(), name, type:'tur', created:Date.now(), segs:[pts], vis:true});
-  msg.textContent = `Sparat som ${file} i Hämtade filer och under Spår.`;
-}
-// när pennan är på: ett finger ritar, två fingrar zoomar som vanligt
+// Rita: ett finger ritar, två fingrar zoomar
 function drawMode() {
-  const on = drawing && drawPen;
+  const on = planning && planMode === 'draw' && drawPen;
   if (on) map.dragging.disable(); else map.dragging.enable();
   map.getContainer().classList.toggle('drawmode', on);
 }
 const mapEl = map.getContainer();
-const evLL = e => map.containerPointToLatLng(map.mouseEventToContainerPoint(e));
+// Medan man ritar ritas strecket direkt på en egen genomskinlig yta ovanpå kartan (snabbt, ingen omritning av
+// kartan), och alla fingerpositioner tas med – även de webbläsaren annars slår ihop när man drar snabbt.
+// När fingret lyfts blir strecket en del av turen.
+const inkC = document.createElement('canvas');
+inkC.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:650';
+mapEl.appendChild(inkC);
+const ink = inkC.getContext('2d');
+let inkPts = null;
+const cPt = e => { const r = mapEl.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+function inkStart(p) {
+  const r = mapEl.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  inkC.width = Math.round(r.width * dpr); inkC.height = Math.round(r.height * dpr);
+  ink.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ink.lineWidth = 6; ink.lineCap = ink.lineJoin = 'round'; ink.strokeStyle = 'rgba(224,20,30,.9)';
+  inkPts = [p];
+}
+function inkTo(p) {
+  const l = inkPts[inkPts.length - 1];
+  if (Math.hypot(p[0] - l[0], p[1] - l[1]) < 1.5) return;
+  ink.beginPath(); ink.moveTo(l[0], l[1]); ink.lineTo(p[0], p[1]); ink.stroke();
+  inkPts.push(p);
+}
+function inkClear() { inkPts = null; ink.clearRect(0, 0, inkC.width, inkC.height); }
 mapEl.addEventListener('pointerdown', e => {
-  if (!drawing || !drawPen || e.target.closest('.leaflet-control, #panel')) return;
+  if (!planning || planMode !== 'draw' || !drawPen || e.target.closest('.leaflet-control, #panel')) return;
   drawPtrs.add(e.pointerId);
-  if (drawPtrs.size > 1) { if (drawCur) { drawStrokes.pop(); drawCur = null; drawRender(); } return; }  // två fingrar = zooma, inte rita
-  const ll = evLL(e); drawCur = [[ll.lat, ll.lng]]; drawStrokes.push(drawCur);
-  drawLine.addLatLng(ll);
+  if (drawPtrs.size > 1) { inkClear(); return; }   // två fingrar = zooma, inte rita
+  inkStart(cPt(e));
   try { mapEl.setPointerCapture(e.pointerId); } catch (x) {}
 });
 mapEl.addEventListener('pointermove', e => {
-  if (!drawCur || drawPtrs.size !== 1) return;
-  const ll = evLL(e), l = drawCur[drawCur.length - 1];
-  const p0 = map.latLngToContainerPoint(l), p1 = map.latLngToContainerPoint(ll);
-  if (p0.distanceTo(p1) < 4) return;   // hoppa över små darrningar
-  drawCur.push([ll.lat, ll.lng]); drawLine.addLatLng(ll);
+  if (!inkPts || drawPtrs.size !== 1) return;
+  const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+  (evs.length ? evs : [e]).forEach(ev => inkTo(cPt(ev)));
 });
 const drawEnd = e => {
   drawPtrs.delete(e.pointerId);
-  if (!drawCur) return;
-  if (drawCur.length < 2) drawStrokes.pop();   // ett kort tryck ritar inget
-  drawCur = null; drawRender(); drawPanel();
+  if (!inkPts) return;
+  const pts = inkPts; inkClear();
+  if (pts.length < 2) return;
+  // till kartkoordinater, och glesa ut punkter som ligger närmare än ca 3 px (formen behålls)
+  const sim = simplifyPx(pts, 1.2);
+  planItems.push({k:'line', p:sim.map(p => { const ll = map.containerPointToLatLng(L.point(p[0], p[1])); return [ll.lat, ll.lng]; })});
+  planDraw();
 };
+function simplifyPx(pts, tol) {
+  if (pts.length < 3) return pts;
+  const keep = new Uint8Array(pts.length); keep[0] = keep[pts.length - 1] = 1;
+  const st = [[0, pts.length - 1]];
+  while (st.length) {
+    const [i0, i1] = st.pop(), [ax, ay] = pts[i0], bx = pts[i1][0] - ax, by = pts[i1][1] - ay, L0 = Math.hypot(bx, by) || 1;
+    let md = 0, mi = -1;
+    const deg = Math.hypot(bx, by) < 1e-9;
+    for (let i = i0 + 1; i < i1; i++) { const d = deg ? Math.hypot(pts[i][0] - ax, pts[i][1] - ay) : Math.abs((pts[i][0] - ax) * by - (pts[i][1] - ay) * bx) / L0; if (d > md) { md = d; mi = i; } }
+    if (md > tol) { keep[mi] = 1; st.push([i0, mi], [mi, i1]); }
+  }
+  return pts.filter((_, i) => keep[i]);
+}
 mapEl.addEventListener('pointerup', drawEnd);
 mapEl.addEventListener('pointercancel', drawEnd);
-function setDraw(on) {
-  if (on && measuring) setMeasure(false);
-  if (on && picking) setPick(false);
-  drawing = on;
-  if (on) { if (!drawName) drawName = 'Ritat spår ' + today(); map.closePopup(); drawPen = true; drawRender(); drawPanel(); }
-  else { drawStrokes = []; drawCur = null; drawGroup.clearLayers(); hidePanel('draw'); }
-  drawMode();
-}
-$('bDraw').onclick = () => setDraw(!drawing);
 
 // ---------- Föreslå en runda ----------
 let roundKm = +(ls.get('roundKm') || 10), roundTry = 0, roundStart = null;
@@ -1477,16 +1535,20 @@ async function makeRound() {
   best.sort((a, b) => score(a) - score(b));
   const r = best[Math.min(roundTry, best.length - 1) % best.length];
   roundTry++;
-  if (!measuring) setMeasure(true);
-  measPts = r.pts.map(p => L.latLng(p.lat, p.lng)); measLegs = r.legs;
-  tourName = `Runda ${Math.round(r.len / 1000)} km ${today()}`;
-  measDraw();
-  // lägg till knapp för nytt förslag i mätrutan
-  const row = document.createElement('div'); row.className = 'row';
-  row.innerHTML = '<button id="rAgain">Nytt förslag</button>';
-  panel.insertBefore(row, panel.firstChild.nextSibling);
-  map.fitBounds(L.latLngBounds(r.legs.flatMap(l => l.p)), {paddingTopLeft:[60, 30], paddingBottomRight:[20, panel.offsetHeight + 40]});
-  $('rAgain').onclick = () => { showPanel('round', '<div id="rMsg">Letar efter ett nytt förslag…</div><input id="rKm" type="hidden" value="' + roundKm + '">'); makeRound(); };
+  if (!planning) setPlan(true);
+  const all = []; r.legs.forEach(l => l.p.forEach(q => { const z = all[all.length - 1]; if (!z || z[0] !== q[0] || z[1] !== q[1]) all.push(q); }));
+  planItems = [{k:'line', p:all}];
+  planName = `Runda ${Math.round(r.len / 1000)} km ${today()}`;
+  // knapp för nytt förslag i turens ruta (finns kvar tills man ändrar läge eller stänger)
+  planExtra = () => {
+    if ($('rAgain')) return;
+    const row = document.createElement('div'); row.className = 'row';
+    row.innerHTML = '<button id="rAgain">Nytt förslag</button>';
+    panel.insertBefore(row, panel.children[1]);
+    $('rAgain').onclick = () => { planExtra = null; showPanel('round', '<div id="rMsg">Letar efter ett nytt förslag…</div><input id="rKm" type="hidden" value="' + roundKm + '">'); makeRound(); };
+  };
+  planDraw();
+  map.fitBounds(L.latLngBounds(all), {paddingTopLeft:[60, 30], paddingBottomRight:[20, panel.offsetHeight + 40]});
 }
 
 // ---------- Spara uppmätt tur som GPX (för Garmin) ----------
@@ -1527,36 +1589,6 @@ function download(file, blob) {
   document.body.appendChild(a); a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 10000);
 }
-
-function setMeasure(on) {
-  measuring = on;
-  $('bMeas').classList.toggle('on', on);
-  map.getContainer().style.cursor = on ? 'crosshair' : '';
-  if (on) { map.closePopup(); measDraw(); }
-  else { measPts = []; measLegs = []; measGroup.clearLayers(); hidePanel('meas'); }
-}
-$('bMeas').onclick = () => setMeasure(!measuring);
-map.on('click', async e => {
-  if (!measuring || measBusy) return;
-  const b = e.latlng, a = measPts[measPts.length - 1];
-  measPts.push(b);
-  if (!a) { measDraw(); return; }
-  let leg = null;
-  if (follow) {
-    measBusy = true;
-    measDraw('Letar väg längs stigarna…');
-    let netErr = false;
-    try { await ensureNet(a, b); } catch (err) { netErr = true; }
-    if (!netErr) { const p = route(a, b); if (p) leg = {p, on:true}; }
-    measBusy = false;
-    if (!measuring) return;
-    measLegs.push(leg || {p:[[a.lat, a.lng], [b.lat, b.lng]], on:false});
-    measDraw(netErr ? 'Kunde inte hämta stigarna (ingen kontakt med OSM-servern), så sista biten mättes rakt. Tryck Ångra och försök igen.' : undefined);
-    return;
-  }
-  measLegs.push({p:[[a.lat, a.lng], [b.lat, b.lng]], on:true});
-  measDraw();
-});
 
 // ---------- Mina spår: importerade, inspelade och planerade ----------
 const TOL = 30; // meter: så långt från en befintlig väg eller stig räknas spåret som "finns i OSM"
