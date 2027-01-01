@@ -118,6 +118,7 @@ input[type=checkbox],#panel input[type=checkbox]{flex:none;min-height:0!importan
 .drawmode,.drawmode .leaflet-interactive{cursor:crosshair!important}
 .drawmode,.drawmode *{touch-action:none!important}
 #panel button.on:not(.res):not(.tgl){background:#e0141e;color:#fff;border-color:#e0141e}
+#panel .ptime{font-size:14px;margin-top:4px}#panel .ptime span{color:#555}#panel .pprof select{flex:1;min-height:38px;border:1px solid var(--line);border-radius:9px;background:var(--btn);padding:0 8px;font:inherit;font-size:14px}#panel .pprof input{width:72px!important;flex:none}
 </style>
 </head>
 <body>
@@ -379,7 +380,7 @@ Object.values(base).forEach(l => l.setZIndex(0));
 overlays['Pister (OpenSnowMap)'].setZIndex(5);
 
 L.control.scale({imperial:false}).addTo(map);
-const VERSION = 'v40';
+const VERSION = 'v42';
 map.attributionControl.setPrefix('Stigkartan ' + VERSION);
 
 const $ = id => document.getElementById(id);
@@ -980,7 +981,7 @@ $('bUpd').onclick = async () => {
 const measGroup = L.layerGroup().addTo(map);
 let measPts = [], measLegs = [], measBusy = false, follow = ls.get('follow') !== '0';
 // Nätverk av vägar och stigar för att hitta vägen mellan två punkter
-const net = {nodes:new Map(), adj:new Map(), good:new Set(), grid:new Map(), boxes:[]};
+const net = {nodes:new Map(), adj:new Map(), good:new Set(), grid:new Map(), boxes:[], spd:new Map(), sko:new Set()};
 const GLA = 0.005, GLO = 0.01; // rutnät ca 550 × 540 m för att snabbt hitta närmaste punkt
 async function ensureNet(a, b) {
   const py = Math.max(0.01, Math.abs(a.lat - b.lat) * .3), px = Math.max(0.02, Math.abs(a.lng - b.lng) * .3);
@@ -1002,12 +1003,33 @@ function wayFactor(t, inRoute) {
   if (/^(residential|unclassified|living_street|pedestrian|road)$/.test(h)) return 4;
   return 6;
 }
+// Underlagsklass per stigbit – används för "tid att utföra" i Planera tur
+function wayClass(t) {
+  t = t || {};
+  const h = t.highway || '', g = t.tracktype || '';
+  if (/^(motorway|trunk|primary|secondary|tertiary)/.test(h)) return 'asf';
+  if (/^(unclassified|residential|road|service|living_street)$/.test(h)) return 'grus';
+  if (h === 'track') return g === 'grade1' ? 't1' : g === 'grade2' ? 't2' : g === 'grade3' ? 't3' : 't4';
+  if (/^(path|bridleway|footway|cycleway|steps)$/.test(h)) return 'stig';
+  return 'skoter';   // skoterled/pist utan väg eller stig
+}
+// Ungefärlig medelhastighet (km/h) per aktivitet och underlag.
+// gpx = GPX-spår, line = fritt ritat, rak = rak bit där ingen stig fanns, led = sträcka som är skoterled (bara för skoter)
+const PROFILES = {
+  hike:  {name:'Vandring', icon:'🥾', asf:5,  grus:5,  t1:5,  t2:4.5, t3:4.5, t4:4,  stig:4,  skoter:3.5, gpx:4,  line:4,  rak:3},
+  mtb:   {name:'MTB',      icon:'🚵', asf:22, grus:20, t1:20, t2:18,  t3:15,  t4:13, stig:10, skoter:9,   gpx:12, line:12, rak:6},
+  enduro:{name:'Enduro',   icon:'🏍️', asf:60, grus:40, t1:40, t2:33,  t3:26,  t4:22, stig:15, skoter:18,  gpx:18, line:18, rak:12},
+  sled:  {name:'Skoter',   icon:'🛷', asf:20, grus:30, t1:30, t2:30,  t3:30,  t4:30, stig:12, skoter:40,  gpx:25, line:20, rak:15, led:40},
+};
+let planProfile = ls.get('planProfile') in PROFILES || ls.get('planProfile') === 'own' ? ls.get('planProfile') : 'enduro';
+const prof = () => PROFILES[planProfile] || PROFILES.enduro;
+const ownSpeed = () => planProfile === 'own' ? Math.max(1, +ls.get('planSpeed') || 25) : 0;
 function addNet(d) {
   const inRoute = new Set();
   d.elements.forEach(el => { if (el.type === 'relation' && el.members) el.members.forEach(m => { if (m.type === 'way') inRoute.add(m.ref); }); });
   for (const el of d.elements) {
     if (el.type !== 'way' || !el.nodes || !el.geometry) continue;
-    const f = wayFactor(el.tags, inRoute.has(el.id));
+    const f = wayFactor(el.tags, inRoute.has(el.id)), sp = wayClass(el.tags), sk = inRoute.has(el.id) || !!el.tags && (/designated|official|yes/.test(el.tags.snowmobile || '') || !!el.tags['piste:type']);
     el.nodes.forEach((id, i) => {
       const g = el.geometry[i]; if (!g) return;
       if (!net.nodes.has(id)) { const ck = Math.floor(g.lat / GLA) + ':' + Math.floor(g.lon / GLO); let arr = net.grid.get(ck); if (!arr) net.grid.set(ck, arr = []); arr.push(id); }
@@ -1020,6 +1042,7 @@ function addNet(d) {
       if (!net.adj.has(u)) net.adj.set(u, []);
       if (!net.adj.has(v)) net.adj.set(v, []);
       net.adj.get(u).push(v, m * f); net.adj.get(v).push(u, m * f);
+      const ek = u < v ? u + ':' + v : v + ':' + u; net.spd.set(ek, sp); if (sk) net.sko.add(ek);
     }
   }
 }
@@ -1092,6 +1115,12 @@ function netLink(u, v, w) { net.adj.get(u).push(v, w); net.adj.get(v).push(u, w)
 function netUnlink(u, v) {
   for (const [a, b] of [[u, v], [v, u]]) { const ar = net.adj.get(a); if (!ar) continue; for (let i = ar.length - 2; i >= 0; i -= 2) if (ar[i] === b) ar.splice(i, 2); }
 }
+function edgeSpd(u, v) {
+  const k = u < v ? u + ':' + v : v + ':' + u, P = prof();
+  if (P.led && net.sko.has(k)) return P.led;
+  return P[net.spd.get(k) || (u < 0 || v < 0 ? 'gpx' : 'stig')];
+}
+function pathSecs(ids) { let t = 0; for (let i = 1; i < ids.length; i++) t += map.distance(net.nodes.get(ids[i - 1]), net.nodes.get(ids[i])) / (edgeSpd(ids[i - 1], ids[i]) / 3.6); return t; }
 function edgeW(u, v) { const ar = net.adj.get(u) || []; for (let i = 0; i < ar.length; i += 2) if (ar[i] === v) return ar[i + 1]; return null; }
 function nodeNear(q, maxM, skip) {
   const ci = Math.floor(q[0] / GLA), cj = Math.floor(q[1] / GLO); let best = null, bd = maxM;
@@ -1121,7 +1150,9 @@ function gpxAttach(id, q, own) {
   const kx = Math.cos(q[0] * Math.PI / 180), dx = (b[1] - a[1]) * kx, dy = b[0] - a[0], L2 = dx * dx + dy * dy;
   const t = L2 ? Math.max(0.02, Math.min(0.98, ((q[1] - a[1]) * kx * dx + (q[0] - a[0]) * dy) / L2)) : 0.5;
   const x = gpxNext--; netAddNode(x, [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]); gpxMerged.ids.push(x);
+  const k0 = u < v ? u + ':' + v : v + ':' + u, c0 = net.spd.get(k0), s0 = net.sko.has(k0);
   netUnlink(u, v); netLink(u, x, w * t); netLink(x, v, w * (1 - t)); gpxMerged.splits.push([u, v, w]);
+  for (const k of [u < x ? u + ':' + x : x + ':' + u, v < x ? v + ':' + x : x + ':' + v]) { if (c0) net.spd.set(k, c0); if (s0) net.sko.add(k); }
   netLink(id, x, map.distance(q, net.nodes.get(x)));
 }
 function simplifyM(pts, tol) {  // Douglas–Peucker i meter
@@ -1232,6 +1263,7 @@ let planning = false, planItems = [], planMode = ['seg', 'pt', 'draw'].includes(
 let planBusy = false, planName = '', planRoute = [], planEnds = {}, planGpx = 0, planExtra = null;
 let drawPen = true;
 const drawPtrs = new Set();
+const dur = t => { const m = Math.max(1, Math.round(t / 60)); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + m % 60 + ' min' : ''); };
 const SNAP_M = 40;   // så långt från en stig kan man trycka och ändå hamna på stigen
 const tapTol = ll => Math.max(SNAP_M, 25 * 40075016 * Math.cos(ll.lat * Math.PI / 180) / Math.pow(2, map.getZoom() + 8));
 function projOn(e, q) {   // punkten på stigbiten e=[u,v] närmast q
@@ -1266,17 +1298,22 @@ function ends(x) {
   return e ? e.map(id => [id, map.distance(x.q, net.nodes.get(id))]) : [];
 }
 function connect(from, to, follow) {
-  const key = JSON.stringify([from.id ?? from.q, to.id ?? to.q, follow]);
+  const key = JSON.stringify([from.id ?? from.q, to.id ?? to.q, follow, planProfile]);
   if (gapCache.has(key)) return gapCache.get(key);
   let res = null;
   if (follow) {
     const s = ends(from), d = ends(to);
     if (s.length && d.length) {
       const ids = netPath(s, d, map.distance(from.q, to.q) * 8 + 4000);
-      if (ids) res = {p:[from.q, ...ids.map(id => net.nodes.get(id)), to.q], on:true};
+      if (ids) {
+        const a = net.nodes.get(ids[0]), z = net.nodes.get(ids[ids.length - 1]);
+        const endSpd = x => x.e ? edgeSpd(x.e[0], x.e[1]) : prof().stig;
+        res = {p:[from.q, ...ids.map(id => net.nodes.get(id)), to.q], on:true,
+          secs:pathSecs(ids) + map.distance(from.q, a) / (endSpd(from) / 3.6) + map.distance(z, to.q) / (endSpd(to) / 3.6)};
+      }
     }
   }
-  if (!res) res = {p:[from.q, to.q], on:!follow};
+  if (!res) res = {p:[from.q, to.q], on:!follow, secs:map.distance(from.q, to.q) / ((follow ? prof().rak : prof().line) / 3.6)};
   gapCache.set(key, res);
   return res;
 }
@@ -1284,8 +1321,8 @@ const itemPos = it => it.k === 'seg' ? null : it.k === 'pt' ? it.q : it.p[0];
 // bygg ihop turen av alla delar i den ordning de lades till
 function planBuild() {
   const out = [], legs = [], dots = [];
-  let cur = null, startId = null;
-  const add = (p, solid) => { p.forEach(q => { const l = out[out.length - 1]; if (!l || l[0] !== q[0] || l[1] !== q[1]) out.push(q); }); if (solid) legs.push(p); else dots.push(p); };
+  let cur = null, startId = null, secs = 0;
+  const add = (p, solid, t) => { secs += t || 0; p.forEach(q => { const l = out[out.length - 1]; if (!l || l[0] !== q[0] || l[1] !== q[1]) out.push(q); }); if (solid) legs.push(p); else dots.push(p); };
   planItems.forEach((it, i) => {
     if (it.k === 'seg') {
       let ids = it.ids;
@@ -1301,22 +1338,22 @@ function planBuild() {
       } else if (cur.id === ids[ids.length - 1]) ids = ids.slice().reverse();
       else if (cur.id !== ids[0]) {
         if (map.distance(cur.q, B) < map.distance(cur.q, A)) ids = ids.slice().reverse();
-        const c = connect(cur, {id:ids[0], q:net.nodes.get(ids[0])}, true); add(c.p, c.on);
+        const c = connect(cur, {id:ids[0], q:net.nodes.get(ids[0])}, true); add(c.p, c.on, c.secs);
       }
-      add(ids.map(id => net.nodes.get(id)), true);
+      add(ids.map(id => net.nodes.get(id)), true, pathSecs(ids));
       cur = {id:ids[ids.length - 1], q:net.nodes.get(ids[ids.length - 1])};
     } else if (it.k === 'pt') {
       const to = {q:it.q, e:it.e};
       if (!cur) add([it.q], true);
-      else { const c = connect(cur, to, it.on); add(c.p, c.on); }
+      else { const c = connect(cur, to, it.on); add(c.p, c.on, c.secs); }
       cur = to;
     } else {
-      if (cur) add([cur.q, it.p[0]], true);
-      add(it.p, true);
+      if (cur) add([cur.q, it.p[0]], true, map.distance(cur.q, it.p[0]) / (prof().rak / 3.6));
+      add(it.p, true, runLen(it.p) / (prof().line / 3.6));
       cur = {q:it.p[it.p.length - 1]};
     }
   });
-  return {pts:out, legs, dots, startId, endId:cur && cur.id};
+  return {pts:out, legs, dots, startId, endId:cur && cur.id, secs};
 }
 function planDraw(msg) {
   if (!planning) return;
@@ -1334,6 +1371,9 @@ function planDraw(msg) {
   const gpxTxt = planGpx ? ' Dina synliga GPX-spår räknas som stigar.' : '';
   showPanel('plan', `<div class="row mseg">${[['seg', 'Stigbitar'], ['pt', 'Punkter'], ['draw', 'Rita']].map(([k, t]) => `<button data-m="${k}" class="${planMode === k ? 'on' : ''}">${t}</button>`).join('')}</div>
     <div style="margin-top:6px">${msg || (b.pts.length > 1 ? `Tur: <b class="big">${km(d)}</b>${closed ? ' · sluten runda' : ''}` : help + gpxTxt)}</div>
+    ${b.pts.length > 1 && !msg ? (() => { const own = ownSpeed(), t = own ? d / (own / 3.6) : b.secs, v = t ? d / t * 3.6 : 0;
+      return `<div class="ptime">Tid: <b>ca ${dur(t)}</b> <span>· snitt ${Math.round(v)} km/h</span></div>
+      <div class="row pprof"><select id="mProf">${Object.entries(PROFILES).map(([k, p]) => `<option value="${k}" ${planProfile === k ? 'selected' : ''}>${p.icon} ${p.name}</option>`).join('')}<option value="own" ${own ? 'selected' : ''}>⏱️ Egen snitthastighet</option></select>${own ? `<input id="mSpdV" type="number" min="1" max="150" step="1" value="${own}"> km/h` : ''}</div>`; })() : ''}
     ${b.dots.length ? '<div style="font-size:13px;color:#555;margin-top:4px">Prickat: hittade ingen stig där, så den biten går rakt.</div>' : ''}
     ${planMode === 'pt' ? `<label><input type="checkbox" id="mFollow" ${follow ? 'checked' : ''}> Följ stigar och leder</label>` : ''}
     <div class="row">${planMode === 'draw' ? `<button id="dPen" class="${drawPen ? 'on' : ''}">${drawPen ? '✏️ Ritar' : '✋ Flyttar'}</button>` : ''}<button id="mUndo">Ångra</button><button id="mClear">Rensa</button><button id="mDone">Klar</button></div>
@@ -1341,6 +1381,10 @@ function planDraw(msg) {
   panel.querySelectorAll('.mseg button').forEach(bt => bt.onclick = () => { planMode = bt.dataset.m; ls.set('planMode', planMode); drawMode(); planDraw(); });
   if ($('mFollow')) $('mFollow').onchange = e => { follow = e.target.checked; ls.set('follow', follow ? '1' : '0'); };
   if ($('dPen')) $('dPen').onclick = () => { drawPen = !drawPen; drawMode(); planDraw(); };
+  if ($('mProf')) {
+    $('mProf').onchange = e => { planProfile = e.target.value; ls.set('planProfile', planProfile); planDraw(); };
+    if ($('mSpdV')) $('mSpdV').onchange = e => { ls.set('planSpeed', String(Math.max(1, Math.min(150, +e.target.value || 25)))); planDraw(); };
+  }
   $('mUndo').onclick = () => { if (planBusy) return; planItems.pop(); planDraw(); };
   $('mClear').onclick = () => { if (planBusy) return; planItems = []; planDraw(); };
   $('mDone').onclick = () => setPlan(false);
