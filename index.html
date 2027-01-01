@@ -120,6 +120,12 @@ input[type=checkbox],#panel input[type=checkbox]{flex:none;min-height:0!importan
 #panel button.on:not(.res):not(.tgl){background:#e0141e;color:#fff;border-color:#e0141e}
 #panel .ptime{font-size:14px;margin-top:4px}#panel .ptime span{color:#555}#panel .pprof select{flex:1;min-height:38px;border:1px solid var(--line);border-radius:9px;background:var(--btn);padding:0 8px;font:inherit;font-size:14px}#panel .pprof input{width:72px!important;flex:none}
 .tprof{display:flex;align-items:center;gap:8px;font-size:14px;margin:2px 0 8px}.tprof select{flex:1;min-height:36px;border:1px solid var(--line);border-radius:9px;background:var(--btn);padding:0 8px;font:inherit;font-size:14px}
+.leaflet-bottom.leaflet-left{display:flex;align-items:flex-end}
+.elev{margin-left:6px!important;background:rgba(255,255,255,.85);border:2px solid #777;border-top:none;padding:1px 6px 2px;font-size:12px;line-height:1.25;color:#222;white-space:nowrap;font-weight:600}
+.elev:empty{display:none}.elev span{font-weight:400}
+.xhair{position:absolute;left:50%;top:50%;width:26px;height:26px;margin:-13px 0 0 -13px;pointer-events:none;z-index:640}
+.xhair::before,.xhair::after{content:'';position:absolute;background:rgba(20,20,20,.75);box-shadow:0 0 0 1px rgba(255,255,255,.55)}
+.xhair::before{left:12.5px;top:0;width:1px;height:26px}.xhair::after{top:12.5px;left:0;height:1px;width:26px}
 </style>
 </head>
 <body>
@@ -380,8 +386,8 @@ L.control.zoom({position:'bottomright'}).addTo(map);
 Object.values(base).forEach(l => l.setZIndex(0));
 overlays['Pister (OpenSnowMap)'].setZIndex(5);
 
-L.control.scale({imperial:false}).addTo(map);
-const VERSION = 'v43';
+const scaleCtl = L.control.scale({imperial:false}).addTo(map);
+const VERSION = 'v44';
 map.attributionControl.setPrefix('Stigkartan ' + VERSION);
 
 const $ = id => document.getElementById(id);
@@ -455,7 +461,7 @@ $('dImp').onclick = () => $('gpxIn').click();
 $('dRed').onclick = () => exportRed();
 // Positionsknappen: 1:a trycket följer dig (norr upp), 2:a trycket navigeringsläge där kartan vrids med telefonen.
 // Drar du i kartan slutar den följa. Kompassnålen visar då var norr är – tryck på den för att få norr upp igen.
-let locMode = 0, locStarted = false;
+let locMode = 0, locStarted = false, onLocChange = null;
 const LOC_SVG = {
   off:'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>',
   follow:'<svg class="i" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5" fill="currentColor"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg>',
@@ -465,6 +471,7 @@ function setLocBtn() {
   b.innerHTML = locMode === 2 ? LOC_SVG.nav : locMode === 1 ? LOC_SVG.follow : LOC_SVG.off;
   b.classList.toggle('on', locMode > 0);
   b.title = locMode === 2 ? 'Navigering: kartan vrids med telefonen' : locMode === 1 ? 'Följer din position' : 'Visa min position';
+  if (onLocChange) onLocChange();
 }
 const bearing = () => (map.getBearing ? map.getBearing() : 0);
 $('bLoc').onclick = () => {
@@ -705,6 +712,53 @@ map.on('locationfound', e => {
   if (first) { map.setView(e.latlng, Math.max(map.getZoom(), 14)); first = false; say(''); }
 });
 map.on('locationerror', e => say('Kunde inte hämta position: ' + e.message));
+
+// ---------- Höjd över havet ----------
+// Visas bredvid skalan. Följer kartan din position: höjden där du står. Annars: höjden under trådkorset mitt på kartan.
+// Höjden läses ur samma höjddata som höjdkurvorna (ca 10–20 m noggrannhet i sidled), inte ur GPS:en som ofta slår fel.
+const elevEl = L.DomUtil.create('div', 'elev leaflet-control');
+scaleCtl.getContainer().parentNode.appendChild(elevEl);
+const xhair = L.DomUtil.create('div', 'xhair', map.getContainer());
+const demTiles = new Map();
+let gpsAlt = null;
+function demTile(z, x, y) {
+  const k = z + '/' + x + '/' + y;
+  if (demTiles.has(k)) return demTiles.get(k);
+  const p = fetch('https://s3.amazonaws.com/elevation-tiles-prod/terrarium/' + k + '.png')
+    .then(r => { if (!r.ok) throw 0; return r.blob(); }).then(b => createImageBitmap(b)).then(bm => {
+      const c = document.createElement('canvas'); c.width = bm.width; c.height = bm.height;
+      const g = c.getContext('2d', {willReadFrequently:true}); g.drawImage(bm, 0, 0);
+      return g.getImageData(0, 0, bm.width, bm.height);
+    }).catch(() => { demTiles.delete(k); return null; });
+  demTiles.set(k, p);
+  if (demTiles.size > 24) demTiles.delete(demTiles.keys().next().value);
+  return p;
+}
+async function elevAt(ll) {
+  const z = 13, n = 2 ** z, x = (ll.lng + 180) / 360 * n, lr = ll.lat * Math.PI / 180, y = (1 - Math.log(Math.tan(lr) + 1 / Math.cos(lr)) / Math.PI) / 2 * n;
+  const img = await demTile(z, Math.floor(x), Math.floor(y)); if (!img) return null;
+  // mjuk avläsning mellan de fyra närmaste punkterna
+  const W = img.width, px = (x - Math.floor(x)) * W - 0.5, py = (y - Math.floor(y)) * W - 0.5;
+  const at = (i, j) => { i = Math.max(0, Math.min(W - 1, i)); j = Math.max(0, Math.min(W - 1, j)); const o = (j * W + i) * 4, d = img.data; return d[o] * 256 + d[o + 1] + d[o + 2] / 256 - 32768; };
+  const i0 = Math.floor(px), j0 = Math.floor(py), fx = px - i0, fy = py - j0;
+  return at(i0, j0) * (1 - fx) * (1 - fy) + at(i0 + 1, j0) * fx * (1 - fy) + at(i0, j0 + 1) * (1 - fx) * fy + at(i0 + 1, j0 + 1) * fx * fy;
+}
+let elevSeq = 0, elevTm = 0;
+async function updateElev() {
+  const gps = locMode > 0 && myPos;
+  xhair.style.display = gps ? 'none' : '';
+  const ll = gps ? myPos : map.getCenter(), seq = ++elevSeq;
+  let h = await elevAt(ll);
+  if (seq !== elevSeq) return;
+  if (h == null && gps && gpsAlt != null) h = gpsAlt;   // utan höjddata (t.ex. offline): GPS:ens höjd
+  elevEl.innerHTML = h == null ? '' : `<span>${gps ? '📍' : '✛'}</span> ${Math.round(h)} m ö.h.`;
+  elevEl.title = gps ? 'Höjd där du står' : 'Höjd vid trådkorset mitt på kartan';
+}
+const elevSoon = () => { clearTimeout(elevTm); elevTm = setTimeout(updateElev, 120); };
+onLocChange = elevSoon;
+map.on('move moveend', elevSoon);
+map.on('locationfound', e => { gpsAlt = typeof e.altitude === 'number' ? e.altitude : null; if (locMode) elevSoon(); });
+setTimeout(updateElev, 800);
 
 // ---------- OSM-data för lagren ----------
 function classify(t) {
