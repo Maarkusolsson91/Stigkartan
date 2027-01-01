@@ -120,9 +120,13 @@ input[type=checkbox],#panel input[type=checkbox]{flex:none;min-height:0!importan
 #panel button.on:not(.res):not(.tgl){background:#e0141e;color:#fff;border-color:#e0141e}
 #panel .ptime{font-size:14px;margin-top:4px}#panel .ptime span{color:#555}#panel .pprof select{flex:1;min-height:38px;border:1px solid var(--line);border-radius:9px;background:var(--btn);padding:0 8px;font:inherit;font-size:14px}#panel .pprof input{width:72px!important;flex:none}
 .tprof{display:flex;align-items:center;gap:8px;font-size:14px;margin:2px 0 8px}.tprof select{flex:1;min-height:36px;border:1px solid var(--line);border-radius:9px;background:var(--btn);padding:0 8px;font:inherit;font-size:14px}
-.leaflet-bottom.leaflet-left{display:flex;align-items:flex-end}
-.elev{margin-left:6px!important;background:rgba(255,255,255,.85);border:2px solid #777;border-top:none;padding:1px 6px 2px;font-size:12px;line-height:1.25;color:#222;white-space:nowrap;font-weight:600}
-.elev:empty{display:none}.elev span{font-weight:400}
+.leaflet-bottom.leaflet-left{bottom:22px;display:flex;align-items:stretch;z-index:800}
+.leaflet-left .leaflet-control-scale{margin:0 0 6px 10px!important;background:rgba(255,255,255,.92);border-radius:10px 0 0 10px;padding:5px 8px 6px 10px;box-shadow:0 1px 4px rgba(0,0,0,.25);display:flex;flex-direction:column;justify-content:center}
+.leaflet-left .leaflet-control-scale-line{background:none;border:2px solid #333;border-top:none;color:#222;font:600 12px/1.2 system-ui,sans-serif;padding:0 4px 1px;box-sizing:content-box}
+.elev{margin:0 0 6px 0!important;background:rgba(255,255,255,.92);border-radius:0 10px 10px 0;padding:5px 10px 5px 9px;box-shadow:0 1px 4px rgba(0,0,0,.25);font:600 13px/1.2 system-ui,sans-serif;color:#222;white-space:nowrap;display:flex;align-items:center;gap:4px;border-left:1px solid #ddd}
+.elev:empty{display:none}.leaflet-left .leaflet-control-scale:has(+ .elev:empty){border-radius:10px}
+.leaflet-control-attribution{font-size:10px!important;line-height:1.3;background:rgba(255,255,255,.75)!important}
+.elev span{font-weight:400;color:#555}
 .xhair{position:absolute;left:50%;top:50%;width:26px;height:26px;margin:-13px 0 0 -13px;pointer-events:none;z-index:640}
 .xhair::before,.xhair::after{content:'';position:absolute;background:rgba(20,20,20,.75);box-shadow:0 0 0 1px rgba(255,255,255,.55)}
 .xhair::before{left:12.5px;top:0;width:1px;height:26px}.xhair::after{top:12.5px;left:0;height:1px;width:26px}
@@ -387,7 +391,7 @@ Object.values(base).forEach(l => l.setZIndex(0));
 overlays['Pister (OpenSnowMap)'].setZIndex(5);
 
 const scaleCtl = L.control.scale({imperial:false}).addTo(map);
-const VERSION = 'v44';
+const VERSION = 'v45';
 map.attributionControl.setPrefix('Stigkartan ' + VERSION);
 
 const $ = id => document.getElementById(id);
@@ -719,6 +723,9 @@ map.on('locationerror', e => say('Kunde inte hämta position: ' + e.message));
 const elevEl = L.DomUtil.create('div', 'elev leaflet-control');
 scaleCtl.getContainer().parentNode.appendChild(elevEl);
 const xhair = L.DomUtil.create('div', 'xhair', map.getContainer());
+// skala + höjd ligger alltid precis ovanför källhänvisningen, hur hög den än blir
+{ const attr = map.getContainer().querySelector('.leaflet-control-attribution'), corner = scaleCtl.getContainer().parentNode;
+  if (attr && window.ResizeObserver) new ResizeObserver(() => { corner.style.bottom = (attr.offsetHeight + 4) + 'px'; }).observe(attr); }
 const demTiles = new Map();
 let gpsAlt = null;
 function demTile(z, x, y) {
