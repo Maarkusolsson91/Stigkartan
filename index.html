@@ -130,6 +130,7 @@ input[type=checkbox],#panel input[type=checkbox]{flex:none;min-height:0!importan
 .xhair{position:absolute;left:50%;top:50%;width:26px;height:26px;margin:-13px 0 0 -13px;pointer-events:none;z-index:640}
 .xhair::before,.xhair::after{content:'';position:absolute;background:rgba(20,20,20,.75);box-shadow:0 0 0 1px rgba(255,255,255,.55)}
 .xhair::before{left:12.5px;top:0;width:1px;height:26px}.xhair::after{top:12.5px;left:0;height:1px;width:26px}
+.snowm{background:none;border:0}.snowm span{display:inline-block;transform:translate(-50%,-50%);min-width:26px;padding:2px 5px;border-radius:11px;font:700 12px/1.2 system-ui,sans-serif;text-align:center;border:1.5px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.35);white-space:nowrap}
 </style>
 </head>
 <body>
@@ -377,6 +378,50 @@ const Contours = L.GridLayer.extend({
   }
 });
 overlays['Höjdkurvor'] = new Contours({pane:'cont', minZoom:10, maxZoom:19, attribution:'Höjddata: AWS'});
+
+// ---------- Snödjup från SMHI:s mätstationer ----------
+// SMHI:s öppna data (CC BY 4.0): senaste snödjupet vid varje station, mätt kl 07 svensk tid.
+// Hämtas högst var tredje timme och sparas, så att lagret syns även utan täckning.
+const SMHI = 'https://opendata-download-metobs.smhi.se/api/version/latest/parameter/8';
+const snowC = cm => cm == null ? '#999' : cm <= 0 ? '#a58a64' : cm < 10 ? '#bfe3f7' : cm < 30 ? '#7cc1ea' : cm < 60 ? '#3b8fd1' : cm < 100 ? '#1f5fae' : '#4b2a8f';
+const snowTxt = v => v === -0.02 ? 'fläckvis snö' : v === -0.01 ? 'under 1 cm' : v === 0 ? 'barmark' : Math.round(v * 100) + ' cm';
+async function snowData(force) {
+  const old = await dbGet('misc', 'snow').catch(() => null);
+  if (!force && old && Date.now() - old.t < 3 * 3600e3) return old;
+  try {
+    const get = async u => { const r = await fetch(u, {signal:AbortSignal.timeout(20000)}); if (!r.ok) throw new Error(r.status); return r.json(); };
+    const [d, p] = await Promise.all([get(SMHI + '/station-set/all/period/latest-day/data.json'), get(SMHI + '.json').catch(() => null)]);
+    const pos = new Map(((p && p.station) || []).map(s => [String(s.key ?? s.id), s]));
+    const list = [];
+    for (const s of d.value || d.station || []) {
+      const v = (s.value || []).filter(x => x && x.value != null).pop(); if (!v) continue;
+      const st = pos.get(String(s.key)) || {}, lat = s.latitude ?? st.latitude, lon = s.longitude ?? st.longitude;
+      if (lat == null || lon == null) continue;
+      list.push({n:s.name || st.name || '', lat, lon, h:s.height ?? st.height, v:+v.value, d:v.date});
+    }
+    const out = {t:Date.now(), list};
+    dbPut('misc', 'snow', out);
+    return out;
+  } catch (e) { if (old) return {...old, stale:true}; throw e; }
+}
+const SnowLayer = L.LayerGroup.extend({
+  onAdd(m) { L.LayerGroup.prototype.onAdd.call(this, m); this.load(); },
+  async load(force) {
+    try {
+      const data = await snowData(force); if (!this._map) return;
+      this.clearLayers();
+      for (const s of data.list) {
+        const cm = s.v <= 0 ? 0 : Math.round(s.v * 100), when = new Date(s.d);
+        const icon = L.divIcon({className:'snowm', iconSize:null, html:`<span style="background:${snowC(cm)};color:${cm >= 30 ? '#fff' : '#123'}">${s.v > 0 ? cm : s.v === 0 ? '0' : '~'}</span>`});
+        const mk = L.marker([s.lat, s.lon], {icon, keyboard:false});
+        mk.bindPopup(`<b>${esc(s.n)}</b><br>Snödjup: <b>${snowTxt(s.v)}</b><br>Mätt ${when.toLocaleDateString('sv-SE', {day:'numeric', month:'short'})} kl ${when.toLocaleTimeString('sv-SE', {hour:'2-digit', minute:'2-digit'})}${s.h != null ? ` · ${Math.round(s.h)} m ö.h.` : ''}<br><small>Källa: SMHI. Snödjupet gäller mätplatsen – i skog och på höjder kan det skilja mycket.</small>${data.stale ? '<br><small>Kunde inte hämta nya värden – visar senast hämtade.</small>' : ''}`);
+        mk.addTo(this);
+      }
+      if (!data.list.length) say('SMHI har inga snödjupsmätningar från det senaste dygnet.');
+    } catch (e) { say('Kunde inte hämta snödjup från SMHI. Försök igen när du har täckning.'); }
+  }
+});
+overlays['Snödjup (SMHI)'] = new SnowLayer({attribution:'Snödjup: SMHI'});
 const gpxGroup = L.layerGroup();
 overlays['Mina spår'] = gpxGroup;
 const mineGroup = L.layerGroup();
@@ -391,7 +436,7 @@ Object.values(base).forEach(l => l.setZIndex(0));
 overlays['Pister (OpenSnowMap)'].setZIndex(5);
 
 const scaleCtl = L.control.scale({imperial:false}).addTo(map);
-const VERSION = 'v45';
+const VERSION = 'v46';
 map.attributionControl.setPrefix('Stigkartan ' + VERSION);
 
 const $ = id => document.getElementById(id);
