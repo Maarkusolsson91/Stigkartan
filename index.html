@@ -119,6 +119,7 @@ input[type=checkbox],#panel input[type=checkbox]{flex:none;min-height:0!importan
 .drawmode,.drawmode *{touch-action:none!important}
 #panel button.on:not(.res):not(.tgl){background:#e0141e;color:#fff;border-color:#e0141e}
 #panel .ptime{font-size:14px;margin-top:4px}#panel .ptime span{color:#555}#panel .pprof select{flex:1;min-height:38px;border:1px solid var(--line);border-radius:9px;background:var(--btn);padding:0 8px;font:inherit;font-size:14px}#panel .pprof input{width:72px!important;flex:none}
+.tprof{display:flex;align-items:center;gap:8px;font-size:14px;margin:2px 0 8px}.tprof select{flex:1;min-height:36px;border:1px solid var(--line);border-radius:9px;background:var(--btn);padding:0 8px;font:inherit;font-size:14px}
 </style>
 </head>
 <body>
@@ -380,7 +381,7 @@ Object.values(base).forEach(l => l.setZIndex(0));
 overlays['Pister (OpenSnowMap)'].setZIndex(5);
 
 L.control.scale({imperial:false}).addTo(map);
-const VERSION = 'v42';
+const VERSION = 'v43';
 map.attributionControl.setPrefix('Stigkartan ' + VERSION);
 
 const $ = id => document.getElementById(id);
@@ -1017,8 +1018,8 @@ function wayClass(t) {
 // gpx = GPX-spår, line = fritt ritat, rak = rak bit där ingen stig fanns, led = sträcka som är skoterled (bara för skoter)
 const PROFILES = {
   hike:  {name:'Vandring', icon:'🥾', asf:5,  grus:5,  t1:5,  t2:4.5, t3:4.5, t4:4,  stig:4,  skoter:3.5, gpx:4,  line:4,  rak:3},
-  mtb:   {name:'MTB',      icon:'🚵', asf:22, grus:20, t1:20, t2:18,  t3:15,  t4:13, stig:10, skoter:9,   gpx:12, line:12, rak:6},
-  enduro:{name:'Enduro',   icon:'🏍️', asf:60, grus:40, t1:40, t2:33,  t3:26,  t4:22, stig:15, skoter:18,  gpx:18, line:18, rak:12},
+  mtb:   {name:'MTB',      icon:'🚵', asf:26, grus:24, t1:24, t2:22,  t3:19,  t4:17, stig:14, skoter:11,  gpx:15, line:14, rak:8},
+  enduro:{name:'Enduro',   icon:'🏍️', asf:70, grus:55, t1:55, t2:47,  t3:40,  t4:34, stig:25, skoter:28,  gpx:30, line:26, rak:15},
   sled:  {name:'Skoter',   icon:'🛷', asf:20, grus:30, t1:30, t2:30,  t3:30,  t4:30, stig:12, skoter:40,  gpx:25, line:20, rak:15, led:40},
 };
 let planProfile = ls.get('planProfile') in PROFILES || ls.get('planProfile') === 'own' ? ls.get('planProfile') : 'enduro';
@@ -1683,11 +1684,55 @@ function simp(pts) {
   return r;
 }
 function removeTrackLayer(id) { const g = trackLayers.get(id); if (g) { gpxGroup.removeLayer(g); trackLayers.delete(id); } }
+// ---------- Tid för sparade spår ----------
+// Uppskattad tid med vald aktivitet: varje bit av spåret får hastigheten för stigen/vägen det går på
+// (om stignätet är hämtat där), annars hastigheten för GPX-spår. Inspelade spår visar även verklig tid.
+function realSecs(t) {
+  let s = 0, any = false;
+  for (const sg of t.segs) for (let i = 1; i < sg.length; i++) { const a = sg[i - 1][2], b = sg[i][2]; if (a && b) { any = true; const dt = (b - a) / 1000; if (dt > 0 && dt < 120) s += dt; } }
+  return any && s > 30 ? s : 0;
+}
+function estSecs(t) {
+  const key = planProfile + ':' + ownSpeed() + ':' + net.boxes.length;
+  if (t._e && t._e.key === key) return t._e;
+  const own = ownSpeed(), P = prof();
+  let secs = 0, full = true;
+  const inBox = q => net.boxes.some(x => q[0] >= x[0] && q[1] >= x[1] && q[0] <= x[2] && q[1] <= x[3]);
+  for (const sg of t.segs) {
+    let a = sg[0];
+    for (let i = 1; i < sg.length; i++) {
+      const b = sg[i], d = map.distance(a, b);
+      if (d < 25 && i < sg.length - 1) continue;
+      let v = own || P.gpx;
+      if (!own) { const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; if (inBox(m)) { const e = nearestEdge(L.latLng(m[0], m[1]), 20); if (e) v = edgeSpd(e[0], e[1]); } else full = false; }
+      secs += d / (v / 3.6); a = b;
+    }
+  }
+  return t._e = {key, secs, full: full || !!own};
+}
+// hämta stignätet där de synliga spåren går (i bakgrunden), så att tiden blir mer exakt
+let trkLoading = false;
+async function trackNetLoad() {
+  if (trkLoading) return; trkLoading = true;
+  try {
+    const want = new Map();
+    for (const t of tracks) if (t.vis) for (const sg of t.segs) for (let i = 0; i < sg.length; i += 20) {
+      const S = Math.floor(sg[i][0] / 0.07) * 0.07, W = Math.floor(sg[i][1] / 0.14) * 0.14;
+      if (!net.boxes.some(x => x[0] <= sg[i][0] && x[1] <= sg[i][1] && x[2] >= sg[i][0] && x[3] >= sg[i][1])) want.set(S + ':' + W, [S, W]);
+    }
+    let n = 0;
+    for (const [S, W] of want.values()) { if (n++ >= 12) break; try { await ensureBox(S, W, S + 0.07, W + 0.14); } catch (e) { break; } if (drawer.classList.contains('open')) renderTracks(); }
+  } finally { trkLoading = false; }
+}
+function timeTxt(t) {
+  const e = estSecs(t), r = realSecs(t), P = planProfile === 'own' ? {icon:'⏱️'} : prof();
+  return `${P.icon} ca ${dur(e.secs)}${e.full ? '' : ' (preliminär)'}${r ? ` · körd tid ${dur(r)}` : ''}`;
+}
 function drawTrack(t) {
   removeTrackLayer(t.id);
   if (!t.vis) return;
   const g = L.layerGroup(), len = trackLen(t);
-  const pop = extra => () => `<b>${esc(t.name)}</b><br>${TYPE_L[t.type]} · ${km(len)} · ${fmtDate(t.created)}${extra ? '<br>' + extra : ''}`;
+  const pop = extra => () => `<b>${esc(t.name)}</b><br>${TYPE_L[t.type]} · ${km(len)} · ${fmtDate(t.created)}<br>${timeTxt(t)}${extra ? '<br>' + extra : ''}`;
   if (t.runs) t.runs.forEach(r => tapPopup(L.polyline(simp(r.p), {renderer, smoothFactor:2, color:r.n ? NEW_C : OSM_C, weight:r.n ? 5 : 4, opacity:.75, lineCap:'round'}), pop(`${r.n ? 'Saknas i OSM' : 'Finns i OSM'}: ${km(runLen(r.p))}`)).addTo(g));
   else t.segs.forEach(sg => tapPopup(L.polyline(simp(sg), {renderer, smoothFactor:2, color:TRACK_C[t.type] || TRACK_C.gpx, weight:4, opacity:.8, lineCap:'round'}), pop()).addTo(g));
   g.addTo(gpxGroup);
@@ -1799,12 +1844,15 @@ function renderTracks(msg) {
   $('dRed').disabled = !tracks.some(t => t.runs);
   $('dShare').disabled = !tracks.some(t => t.vis);
   const list = $('dList');
-  list.innerHTML = tracks.map(t => `<div class="trk" data-id="${esc(t.id)}">
+  list.innerHTML = (n ? `<div class="tprof">Tider för <select id="tProf">${Object.entries(PROFILES).map(([k, p]) => `<option value="${k}" ${planProfile === k ? 'selected' : ''}>${p.icon} ${p.name}</option>`).join('')}<option value="own" ${planProfile === 'own' ? 'selected' : ''}>⏱️ Egen (${ownSpeed() || +ls.get('planSpeed') || 25} km/h)</option></select></div>` : '') + tracks.map(t => `<div class="trk" data-id="${esc(t.id)}">
       <label><input type="checkbox" class="tv" ${t.vis ? 'checked' : ''}><span><b>${esc(t.name)}</b>
         <small><span style="color:${t.runs ? NEW_C : TRACK_C[t.type]}">■</span> ${TYPE_L[t.type]} · <span class="mono">${km(trackLen(t))}</span> · ${fmtDate(t.created)}</small>
+        <small>${timeTxt(t)}</small>
         ${t.runs ? `<small style="color:${NEW_C}">${km(redLen(t))} saknas i OSM</small>` : ''}</span></label>
       <div class="acts"><button data-a="zoom">Visa</button><button data-a="cmp">${t.runs ? 'Ta bort jämförelse' : 'Jämför med OSM'}</button><button data-a="share">Dela</button><button data-a="gpx">GPX</button><button data-a="del">Ta bort</button></div>
     </div>`).join('') || '<p class="empty">Du har inga spår ännu. Ladda en GPX-fil från din Garmin, spela in ett spår eller spara en planerad tur. Spåren sparas bara på den här telefonen.</p>';
+  if ($('tProf')) $('tProf').onchange = e => { planProfile = e.target.value; ls.set('planProfile', planProfile); renderTracks(); if (planning) planDraw(); };
+  if (drawer.classList.contains("open")) trackNetLoad();
   list.querySelectorAll('.trk').forEach(el => {
     const t = tracks.find(x => x.id === el.dataset.id); if (!t) return;
     el.querySelector('.tv').onchange = e => { t.vis = e.target.checked; drawTrack(t); saveTracks(); if (t.vis && !map.hasLayer(gpxGroup)) gpxGroup.addTo(map); renderTracks(); };
