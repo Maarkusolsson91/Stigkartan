@@ -131,6 +131,15 @@ input[type=checkbox],#panel input[type=checkbox]{flex:none;min-height:0!importan
 .xhair::before,.xhair::after{content:'';position:absolute;background:rgba(20,20,20,.75);box-shadow:0 0 0 1px rgba(255,255,255,.55)}
 .xhair::before{left:12.5px;top:0;width:1px;height:26px}.xhair::after{top:12.5px;left:0;height:1px;width:26px}
 .snowm{background:none;border:0}.snowm span{display:inline-block;transform:translate(-50%,-50%);min-width:26px;padding:2px 5px;border-radius:11px;font:700 12px/1.2 system-ui,sans-serif;text-align:center;border:1.5px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.35);white-space:nowrap}
+.prof{margin-top:6px}.prof small{color:#555}
+.profwrap{position:relative;height:64px;border-bottom:1px solid var(--line);touch-action:none}
+.profsvg{width:100%;height:64px;display:block;cursor:crosshair}
+.pmax,.pmin{position:absolute;left:2px;font-size:11px;color:#555;background:rgba(255,255,255,.7);padding:0 3px;border-radius:3px;pointer-events:none}.pmax{top:0}.pmin{bottom:1px}
+.proftxt{font-size:13px;margin-top:3px}.proftxt .phov{color:#555}
+.pedit{margin-top:6px;border:1px solid var(--line);border-radius:10px;padding:4px 8px}.pedit summary{cursor:pointer;font-weight:600;font-size:14px;padding:4px 0}
+.pedit-msg{margin-top:6px;padding:6px 8px;background:#fff4e0;border-radius:8px;font-size:14px}
+.parrow{background:none;border:0}.parrow span{display:inline-block;color:#fff;font-size:15px;text-shadow:0 0 2px #000,0 0 3px #e0141e;line-height:1}
+#panel[data-owner=plan]{max-height:46vh}
 </style>
 </head>
 <body>
@@ -462,7 +471,7 @@ Object.values(base).forEach(l => l.setZIndex(0));
 overlays['Pister (OpenSnowMap)'].setZIndex(5);
 
 const scaleCtl = L.control.scale({imperial:false}).addTo(map);
-const VERSION = 'v47';
+const VERSION = 'v48';
 map.attributionControl.setPrefix('Stigkartan ' + VERSION);
 
 const $ = id => document.getElementById(id);
@@ -477,7 +486,8 @@ L.DomEvent.disableClickPropagation(panel);
 let panelOwner = null;
 function showPanel(owner, html) {
   if (owner !== 'plan' && owner !== 'round' && planning) setPlan(false);
-  panelOwner = owner; panel.innerHTML = html; panel.hidden = false; }
+  const keep = panelOwner === owner ? panel.scrollTop : 0;
+  panelOwner = owner; panel.dataset.owner = owner; panel.innerHTML = html; panel.hidden = false; panel.scrollTop = keep; }
 function hidePanel(owner) { if (!owner || panelOwner === owner) { panel.hidden = true; panelOwner = null; } }
 
 // ---------- Knappar ----------
@@ -1149,10 +1159,10 @@ function wayClass(t) {
 // Ungefärlig medelhastighet (km/h) per aktivitet och underlag.
 // gpx = GPX-spår, line = fritt ritat, rak = rak bit där ingen stig fanns, led = sträcka som är skoterled (bara för skoter)
 const PROFILES = {
-  hike:  {name:'Vandring', icon:'🥾', asf:5,  grus:5,  t1:5,  t2:4.5, t3:4.5, t4:4,  stig:4,  skoter:3.5, gpx:4,  line:4,  rak:3},
-  mtb:   {name:'MTB',      icon:'🚵', asf:26, grus:24, t1:24, t2:22,  t3:19,  t4:17, stig:14, skoter:11,  gpx:15, line:14, rak:8},
-  enduro:{name:'Enduro',   icon:'🏍️', asf:70, grus:55, t1:55, t2:47,  t3:40,  t4:34, stig:25, skoter:28,  gpx:30, line:26, rak:15},
-  sled:  {name:'Skoter',   icon:'🛷', asf:20, grus:30, t1:30, t2:30,  t3:30,  t4:30, stig:12, skoter:40,  gpx:25, line:20, rak:15, led:40},
+  hike:  {name:'Vandring', icon:'🥾', asf:5,  grus:5,  t1:5,  t2:4.5, t3:4.5, t4:4,  stig:4,  skoter:3.5, gpx:4,  line:4,  rak:3, climb:6},
+  mtb:   {name:'MTB',      icon:'🚵', asf:26, grus:24, t1:24, t2:22,  t3:19,  t4:17, stig:14, skoter:11,  gpx:15, line:14, rak:8, climb:3.5},
+  enduro:{name:'Enduro',   icon:'🏍️', asf:70, grus:55, t1:55, t2:47,  t3:40,  t4:34, stig:25, skoter:28,  gpx:30, line:26, rak:15, climb:0.8},
+  sled:  {name:'Skoter',   icon:'🛷', asf:20, grus:30, t1:30, t2:30,  t3:30,  t4:30, stig:12, skoter:40,  gpx:25, line:20, rak:15, led:40, climb:0.5},
 };
 let planProfile = ls.get('planProfile') in PROFILES || ls.get('planProfile') === 'own' ? ls.get('planProfile') : 'enduro';
 const prof = () => PROFILES[planProfile] || PROFILES.enduro;
@@ -1394,6 +1404,7 @@ function pickEnsure(ll) {
 const planGroup = L.layerGroup().addTo(map);
 let planning = false, planItems = [], planMode = ['seg', 'pt', 'draw'].includes(ls.get('planMode')) ? ls.get('planMode') : 'seg';
 let planBusy = false, planName = '', planRoute = [], planEnds = {}, planGpx = 0, planExtra = null;
+let planEditId = null, planIns = null, planSel = null, planCut = null, planHist = [], planEditOpen = false;
 let drawPen = true;
 const drawPtrs = new Set();
 const dur = t => { const m = Math.max(1, Math.round(t / 60)); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + m % 60 + ' min' : ''); };
@@ -1435,6 +1446,12 @@ function connect(from, to, follow) {
   if (gapCache.has(key)) return gapCache.get(key);
   let res = null;
   if (follow) {
+    // båda punkterna på samma stigbit: rakt längs den
+    const e1 = from.id == null ? (from.e || nearestEdge(L.latLng(from.q[0], from.q[1]), SNAP_M)) : null, e2 = to.id == null ? (to.e || nearestEdge(L.latLng(to.q[0], to.q[1]), SNAP_M)) : null;
+    if (e1 && e2 && ((e1[0] === e2[0] && e1[1] === e2[1]) || (e1[0] === e2[1] && e1[1] === e2[0]))) {
+      res = {p:[from.q, to.q], on:true, secs:map.distance(from.q, to.q) / (edgeSpd(e1[0], e1[1]) / 3.6)};
+      gapCache.set(key, res); return res;
+    }
     const s = ends(from), d = ends(to);
     if (s.length && d.length) {
       const ids = netPath(s, d, map.distance(from.q, to.q) * 8 + 4000);
@@ -1481,12 +1498,170 @@ function planBuild() {
       else { const c = connect(cur, to, it.on); add(c.p, c.on, c.secs); }
       cur = to;
     } else {
-      if (cur) add([cur.q, it.p[0]], true, map.distance(cur.q, it.p[0]) / (prof().rak / 3.6));
-      add(it.p, true, runLen(it.p) / (prof().line / 3.6));
+      if (cur) { const dd = map.distance(cur.q, it.p[0]); if (dd < 30) add([cur.q, it.p[0]], true, dd / (prof().rak / 3.6)); else { const c = connect(cur, {q:it.p[0]}, true); add(c.p, c.on, c.secs); } }
+      add(it.p, true, lineSecs(it.p));
       cur = {q:it.p[it.p.length - 1]};
     }
   });
   return {pts:out, legs, dots, startId, endId:cur && cur.id, secs};
+}
+// ---------- Höjdprofil ----------
+// Höjden längs en linje läses ur höjddatan var 25:e meter (eller tätare för korta turer, max 300 punkter).
+// Stigning räknas med en tröskel på 4 m, så att små ojämnheter i höjddatan inte blir falska backar.
+const profCache = new Map();
+let profMk = null;
+function profKey(p) { return p.length + ':' + p[0] + ':' + p[p.length - 1] + ':' + Math.round(runLen(p)); }
+async function elevProfile(p) {
+  const key = profKey(p); if (profCache.has(key)) return profCache.get(key);
+  const Ltot = runLen(p); if (Ltot < 20) return null;
+  const step = Math.max(25, Ltot / 300), samp = [];
+  let acc = 0, next = 0;
+  for (let i = 1; i < p.length; i++) {
+    const a = p[i - 1], b = p[i], d = map.distance(a, b);
+    while (next <= acc + d) { const t = d ? (next - acc) / d : 0; samp.push([next, a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]); next += step; }
+    acc += d;
+  }
+  const z = p[p.length - 1]; samp.push([Ltot, z[0], z[1]]);
+  const hs = await Promise.all(samp.map(q => elevAt({lat:q[1], lng:q[2]})));
+  const ok = hs.filter(h => h != null).length; if (ok < hs.length / 2) return null;
+  for (let i = 0; i < hs.length; i++) if (hs[i] == null) hs[i] = hs[i - 1] ?? hs.find(h => h != null);
+  const sm = hs.map((h, i) => (hs[Math.max(0, i - 1)] + h + hs[Math.min(hs.length - 1, i + 1)]) / 3);
+  let up = 0, down = 0, ref = sm[0];
+  for (const h of sm) { if (h - ref > 4) { up += h - ref; ref = h; } else if (ref - h > 4) { down += ref - h; ref = h; } }
+  const r = {d:samp.map(q => q[0]), ll:samp.map(q => [q[1], q[2]]), h:sm, up, down, min:Math.min(...sm), max:Math.max(...sm), L:Ltot};
+  profCache.set(key, r); if (profCache.size > 30) profCache.delete(profCache.keys().next().value);
+  return r;
+}
+function profHtml(r) {
+  const W = 300, H = 64, span = Math.max(20, r.max - r.min), y = h => H - 3 - (h - r.min) / span * (H - 10);
+  const pts = r.d.map((d, i) => `${(d / r.L * W).toFixed(1)},${y(r.h[i]).toFixed(1)}`).join(' ');
+  return `<div class="profwrap"><svg class="profsvg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><polygon points="0,${H} ${pts} ${W},${H}" fill="rgba(224,20,30,.13)"/><polyline points="${pts}" fill="none" stroke="#e0141e" stroke-width="1.6" vector-effect="non-scaling-stroke"/><line class="pcur" x1="-5" x2="-5" y1="0" y2="${H}" stroke="#111" stroke-width="1" vector-effect="non-scaling-stroke"/></svg>
+    <span class="pmax">${Math.round(r.max)} m</span><span class="pmin">${Math.round(r.min)} m</span></div>
+    <div class="proftxt">↗ <b>${Math.round(r.up)} m</b> uppför · ↘ <b>${Math.round(r.down)} m</b> nedför <span class="phov"></span></div>`;
+}
+// dra fingret över profilen så visas platsen på kartan
+function bindProf(el, r) {
+  const svg = el.querySelector('.profsvg'); if (!svg) return;
+  const move = e => {
+    const bb = svg.getBoundingClientRect(), f = Math.max(0, Math.min(1, (e.clientX - bb.left) / bb.width)), d = f * r.L;
+    let i = 0; while (i < r.d.length - 1 && r.d[i + 1] < d) i++;
+    svg.querySelector('.pcur').setAttribute('x1', f * 300); svg.querySelector('.pcur').setAttribute('x2', f * 300);
+    el.querySelector('.phov').textContent = `· ${km(d)}: ${Math.round(r.h[i])} m ö.h.`;
+    if (!profMk) profMk = L.circleMarker(r.ll[i], {radius:7, color:'#fff', weight:3, fillColor:'#111', fillOpacity:1, interactive:false}).addTo(map); else profMk.setLatLng(r.ll[i]);
+  };
+  svg.addEventListener('pointerdown', e => { svg.setPointerCapture(e.pointerId); move(e); });
+  svg.addEventListener('pointermove', e => { if (e.buttons || e.pointerType !== 'mouse') move(e); });
+}
+function planTimeTxt(b, d, r) {
+  const own = ownSpeed(), climb = own || !r ? 0 : r.up * (prof().climb || 0), t = (own ? d / (own / 3.6) : b.secs) + climb, v = t ? d / t * 3.6 : 0;
+  return `Tid: <b>ca ${dur(t)}</b> <span>· snitt ${Math.round(v)} km/h${climb > 60 ? ` · varav backar ${dur(climb)}` : ''}</span>`;
+}
+let profSeq = 0;
+async function planProfFill(b, d) {
+  const seq = ++profSeq, r = await elevProfile(b.pts).catch(() => null);
+  if (seq !== profSeq || !planning) return;
+  const el = $('pProf'); if (!el) return;
+  if (!r) { el.innerHTML = '<small>Ingen höjddata här (kräver täckning eller sparad offline-karta).</small>'; return; }
+  el.innerHTML = profHtml(r); bindProf(el, r);
+  if ($('pTime')) $('pTime').innerHTML = planTimeTxt(b, d, r);
+}
+// ---------- Dela en tur som länk ----------
+// Turen packas in i själva länken (Googles polyline-format), så inget behöver laddas upp någonstans.
+function encPoly(pts) {
+  let out = '', pl = 0, pg = 0;
+  const enc = v => { v = v < 0 ? ~(v << 1) : v << 1; let s = ''; while (v >= 0x20) { s += String.fromCharCode((0x20 | (v & 0x1f)) + 63); v >>= 5; } return s + String.fromCharCode(v + 63); };
+  for (const q of pts) { const la = Math.round(q[0] * 1e5), lo = Math.round(q[1] * 1e5); out += enc(la - pl) + enc(lo - pg); pl = la; pg = lo; }
+  return out;
+}
+function decPoly(s) {
+  const pts = []; let i = 0, la = 0, lo = 0;
+  const dec = () => { let r = 0, sh = 0, b; do { b = s.charCodeAt(i++) - 63; r |= (b & 0x1f) << sh; sh += 5; } while (b >= 0x20 && i <= s.length); return r & 1 ? ~(r >> 1) : r >> 1; };
+  while (i < s.length) { la += dec(); lo += dec(); pts.push([la / 1e5, lo / 1e5]); }
+  return pts;
+}
+async function shareLink(name, pts, msgEl) {
+  const sim = simplifyM(pts.map(q => [q[0], q[1]]), 4);
+  const url = location.origin + location.pathname + '#tur=' + encodeURIComponent(name) + '&p=' + encodeURIComponent(encPoly(sim));
+  const say2 = t => { if (msgEl) msgEl.innerHTML = t; };
+  if (navigator.share) { try { await navigator.share({title:name, text:`${name} – ${km(runLen(sim))} i Stigkartan`, url}); say2('Länken är delad.'); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+  try { await navigator.clipboard.writeText(url); say2('Länken är kopierad – klistra in den där du vill dela.'); }
+  catch (e) { say2('Kopiera länken: <input readonly style="width:100%" value="' + esc(url) + '" onclick="this.select()">'); }
+}
+function openSharedLink() {
+  const h = location.hash; if (!h.startsWith('#tur=')) return;
+  const q = new URLSearchParams(h.slice(1)), name = q.get('tur') || 'Delad tur', pts = decPoly(q.get('p') || '');
+  history.replaceState(null, '', location.pathname + location.search);
+  if (pts.length < 2) return;
+  const line = L.polyline(pts, {color:'#e0141e', weight:6, opacity:.9, dashArray:'10 8'}).addTo(map);
+  map.fitBounds(line.getBounds(), {padding:[40, 40], paddingBottomRight:[20, 240]});
+  const close = () => { map.removeLayer(line); hidePanel('shared'); };
+  showPanel('shared', `<div class="ph"><h2>${esc(name)}</h2><button class="x" id="shX">✕</button></div>
+    <div>En delad tur, <b>${km(runLen(pts))}</b>.</div>
+    <div class="row"><button id="shSave">Spara i Spår</button><button id="shEdit">Öppna i Planera tur</button></div>`);
+  $('shX').onclick = close;
+  $('shSave').onclick = () => { map.removeLayer(line); addTrack({id:newId(), name, type:'tur', created:Date.now(), segs:[pts.map(q => [r5(q[0]), r5(q[1])])], vis:true}); hidePanel('shared'); say('Turen är sparad under Spår.'); };
+  $('shEdit').onclick = () => { map.removeLayer(line); hidePanel('shared'); setPlan(true); planItems = [{k:'line', p:pts}]; planName = name; planDraw(); };
+}
+window.addEventListener('hashchange', openSharedLink);
+// öppna ett sparat spår i Planera tur för att ändra det
+function editTrack(t) {
+  closeDrawer(); setPlan(true);
+  const all = []; t.segs.forEach(sg => sg.forEach(q => { const z = all[all.length - 1]; if (!z || z[0] !== q[0] || z[1] !== q[1]) all.push([q[0], q[1]]); }));
+  planItems = [{k:'line', p:all}]; planName = t.name; planEditId = t.id; planHist = []; planIns = null; planEditOpen = true;
+  planDraw(); fitTrack(t);
+}
+// tid för en linje: varje bit får hastigheten för stigen/vägen den går på (om stignätet finns där)
+function lineSecs(p) {
+  let t = 0, a = p[0];
+  for (let i = 1; i < p.length; i++) {
+    const b = p[i], d = map.distance(a, b);
+    if (d < 25 && i < p.length - 1) continue;
+    const e = nearestEdge(L.latLng((a[0] + b[0]) / 2, (a[1] + b[1]) / 2), 20);
+    t += d / ((e ? edgeSpd(e[0], e[1]) : prof().line) / 3.6); a = b;
+  }
+  return t;
+}
+function planSnap() { planHist.push({items:planItems.slice(), ins:planIns}); if (planHist.length > 60) planHist.shift(); }
+function planAdd(it) {
+  planSnap();
+  if (planIns != null) { planItems.splice(planIns, 0, it); planIns++; } else planItems.push(it);
+}
+// var på turen man tryckte: segment-index, punkt, sträcka från start
+function routePos(ll) {
+  const r = planRoute; if (r.length < 2) return null;
+  const kx = Math.cos(ll.lat * Math.PI / 180); let best = null, bd = Infinity, acc = 0;
+  for (let i = 1; i < r.length; i++) {
+    const a = r[i - 1], b = r[i], ax = (a[1] - ll.lng) * kx, ay = a[0] - ll.lat, dx = (b[1] - a[1]) * kx, dy = b[0] - a[0], L2 = dx * dx + dy * dy;
+    const t = L2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / L2)) : 0, px = ax + t * dx, py = ay + t * dy, d = Math.hypot(px, py) * 111320, seg = map.distance(a, b);
+    if (d < bd) { bd = d; best = {i:i - 1, q:[a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])], s:acc + t * seg}; }
+    acc += seg;
+  }
+  return bd <= tapTol(ll) ? best : null;
+}
+const isLoop = r => r.length > 2 && map.distance(r[0], r[r.length - 1]) < 30;
+function planEditTap(ll) {
+  const p = routePos(ll);
+  if (!p) return planDraw('Tryck närmare den röda turen.');
+  const r = planRoute;
+  if (planSel === 'start' || planSel === 'end') {
+    planSnap();
+    let n;
+    if (planSel === 'start') n = isLoop(r) ? [p.q, ...r.slice(p.i + 1, -1), ...r.slice(0, p.i + 1), p.q] : [p.q, ...r.slice(p.i + 1)];
+    else n = [...r.slice(0, p.i + 1), p.q];
+    planItems = [{k:'line', p:n}]; planIns = null; planSel = null; return planDraw();
+  }
+  if (planSel === 'cutA') { planCut = {a:p}; planSel = 'cutB'; return planDraw(); }
+  if (planSel === 'cutB') { let a = planCut.a, b = p; if (b.s < a.s) [a, b] = [b, a]; planCut = {a, b}; planSel = 'cutDone'; return planDraw(); }
+}
+function planCutApply(redraw) {
+  const {a, b} = planCut, r = planRoute;
+  const A = [...r.slice(0, a.i + 1), a.q], B = [b.q, ...r.slice(b.i + 1)];
+  planSnap();
+  planItems = [];
+  if (runLen(A) > 1) planItems.push({k:'line', p:A});
+  if (runLen(B) > 1) planItems.push({k:'line', p:B});
+  planIns = redraw && planItems.length > 1 ? 1 : redraw && runLen(A) <= 1 ? 0 : null;
+  planSel = null; planCut = null; planDraw();
 }
 function planDraw(msg) {
   if (!planning) return;
@@ -1497,20 +1672,40 @@ function planDraw(msg) {
   b.dots.forEach(p => L.polyline(p, {...st, weight:4, opacity:.8, dashArray:'2 9'}).addTo(planGroup));
   planItems.forEach(it => it.k === 'pt' && L.circleMarker(it.q, {radius:5, color:'#fff', weight:2, fillColor:'#e0141e', fillOpacity:1, interactive:false}).addTo(planGroup));
   if (b.pts.length) L.circleMarker(b.pts[0], {radius:7, color:'#fff', weight:2, fillColor:'#111', fillOpacity:1, interactive:false}).addTo(planGroup);
+  if (b.pts.length > 1 && !isLoop(b.pts)) L.circleMarker(b.pts[b.pts.length - 1], {radius:6, color:'#111', weight:2, fillColor:'#fff', fillOpacity:1, interactive:false}).addTo(planGroup);
+  if (b.pts.length > 3) { const k = Math.floor(b.pts.length / 2), a = map.latLngToContainerPoint(b.pts[k - 1]), c = map.latLngToContainerPoint(b.pts[k]); const ang = Math.atan2(c.y - a.y, c.x - a.x) * 180 / Math.PI;
+    L.marker(b.pts[k], {interactive:false, icon:L.divIcon({className:'parrow', iconSize:null, html:`<span style="transform:translate(-50%,-50%) rotate(${ang}deg)">➤</span>`})}).addTo(planGroup); }
+  if (planCut && planCut.a) { L.circleMarker(planCut.a.q, {radius:7, color:'#fff', weight:2, fillColor:'#f08c00', fillOpacity:1, interactive:false}).addTo(planGroup);
+    if (planCut.b) { const part = [planCut.a.q, ...b.pts.slice(planCut.a.i + 1, planCut.b.i + 1), planCut.b.q]; L.polyline(part, {...st, color:'#f08c00', weight:8}).addTo(planGroup); L.circleMarker(planCut.b.q, {radius:7, color:'#fff', weight:2, fillColor:'#f08c00', fillOpacity:1, interactive:false}).addTo(planGroup); } }
   const d = runLen(b.pts), closed = b.pts.length > 2 && map.distance(b.pts[0], b.pts[b.pts.length - 1]) < 30;
   const help = {seg:'Tryck på stigarna du vill köra. Varje tryck markerar stigen fram till nästa korsning. Tryck på en röd bit igen för att ta bort den.',
     pt:'Tryck där turen ska gå. Vägen följer stigarna mellan punkterna. Trycker du en bit bredvid en stig hamnar punkten på stigen.',
     draw:'Dra med fingret för att rita. Lyfter du fingret fortsätter spåret där du slutade. Två fingrar zoomar.'}[planMode];
   const gpxTxt = planGpx ? ' Dina synliga GPX-spår räknas som stigar.' : '';
+  if (planSel) {   // under redigering: liten ruta så att turen syns
+    showPanel('plan', `<div class="pedit-msg">${{start:'Tryck på turen där den ska <b>börja</b>.', end:'Tryck på turen där den ska <b>sluta</b>.', cutA:'Tryck där delen du vill ändra <b>börjar</b>.', cutB:'Tryck där delen <b>slutar</b>.', cutDone:'Den orange delen är markerad.'}[planSel]}</div>
+      <div class="row">${planSel === 'cutDone' ? '<button id="eDel">Ta bort delen</button><button id="eRedo">Rita om delen</button>' : ''}<button id="eCancel">Avbryt</button></div>`);
+    $('eCancel').onclick = () => { planSel = null; planCut = null; drawMode(); planDraw(); };
+    if ($('eDel')) { $('eDel').onclick = () => planCutApply(false); $('eRedo').onclick = () => planCutApply(true); }
+    return;
+  }
   showPanel('plan', `<div class="row mseg">${[['seg', 'Stigbitar'], ['pt', 'Punkter'], ['draw', 'Rita']].map(([k, t]) => `<button data-m="${k}" class="${planMode === k ? 'on' : ''}">${t}</button>`).join('')}</div>
     <div style="margin-top:6px">${msg || (b.pts.length > 1 ? `Tur: <b class="big">${km(d)}</b>${closed ? ' · sluten runda' : ''}` : help + gpxTxt)}</div>
-    ${b.pts.length > 1 && !msg ? (() => { const own = ownSpeed(), t = own ? d / (own / 3.6) : b.secs, v = t ? d / t * 3.6 : 0;
-      return `<div class="ptime">Tid: <b>ca ${dur(t)}</b> <span>· snitt ${Math.round(v)} km/h</span></div>
-      <div class="row pprof"><select id="mProf">${Object.entries(PROFILES).map(([k, p]) => `<option value="${k}" ${planProfile === k ? 'selected' : ''}>${p.icon} ${p.name}</option>`).join('')}<option value="own" ${own ? 'selected' : ''}>⏱️ Egen snitthastighet</option></select>${own ? `<input id="mSpdV" type="number" min="1" max="150" step="1" value="${own}"> km/h` : ''}</div>`; })() : ''}
+    ${b.pts.length > 1 && !msg ? `<div class="ptime" id="pTime">${planTimeTxt(b, d, null)}</div>
+      <div class="row pprof"><select id="mProf">${Object.entries(PROFILES).map(([k, p]) => `<option value="${k}" ${planProfile === k ? 'selected' : ''}>${p.icon} ${p.name}</option>`).join('')}<option value="own" ${ownSpeed() ? 'selected' : ''}>⏱️ Egen snitthastighet</option></select>${ownSpeed() ? `<input id="mSpdV" type="number" min="1" max="150" step="1" value="${ownSpeed()}"> km/h` : ''}</div>
+      <div id="pProf" class="prof"><small>Räknar höjdprofil…</small></div>` : ''}
+    ${planSel ? `<div class="pedit-msg">${{start:'Tryck på turen där den ska <b>börja</b>.', end:'Tryck på turen där den ska <b>sluta</b>.', cutA:'Tryck där delen du vill ändra <b>börjar</b>.', cutB:'Tryck där delen <b>slutar</b>.', cutDone:'Den orange delen är markerad.'}[planSel]}</div>
+      <div class="row">${planSel === 'cutDone' ? '<button id="eDel">Ta bort delen</button><button id="eRedo">Rita om delen</button>' : ''}<button id="eCancel">Avbryt</button></div>` : ''}
+    ${!planSel && b.pts.length > 1 ? `<details class="pedit" ${planEditOpen || planIns != null ? 'open' : ''}><summary>Redigera turen</summary>
+      <div class="row"><button id="eRev">⇄ Vänd riktning</button><button id="eStart">Ny start</button><button id="eEnd">Nytt slut</button></div>
+      <div class="row"><button id="eCut">Markera en del</button><button id="eIns">${planIns === 0 ? 'Lägger till i början' : planIns != null ? 'Lägger till i mitten' : 'Lägger till i slutet'}</button></div>
+      ${planIns != null ? '<div style="font-size:13px;color:#555">Det du lägger till nu hamnar ' + (planIns === 0 ? 'före starten' : 'i luckan') + ' och kopplas ihop med resten av turen.</div>' : ''}
+    </details>` : ''}
     ${b.dots.length ? '<div style="font-size:13px;color:#555;margin-top:4px">Prickat: hittade ingen stig där, så den biten går rakt.</div>' : ''}
     ${planMode === 'pt' ? `<label><input type="checkbox" id="mFollow" ${follow ? 'checked' : ''}> Följ stigar och leder</label>` : ''}
     <div class="row">${planMode === 'draw' ? `<button id="dPen" class="${drawPen ? 'on' : ''}">${drawPen ? '✏️ Ritar' : '✋ Flyttar'}</button>` : ''}<button id="mUndo">Ångra</button><button id="mClear">Rensa</button><button id="mDone">Klar</button></div>
-    ${b.pts.length > 1 ? `<div class="row"><input id="mName" value="${esc(planName)}" placeholder="Namn på turen"><button id="mSave">Spara</button>${canShare ? '<button id="mShare">Dela</button>' : ''}</div><div id="mMsg" style="font-size:13px;color:#555;margin-top:4px"></div>` : ''}`);
+    ${b.pts.length > 1 ? `<div class="row"><input id="mName" value="${esc(planName)}" placeholder="Namn på turen"></div>
+      <div class="row">${planEditId ? '<button id="mOver">Spara ändringar</button><button id="mSave">Spara som ny</button>' : '<button id="mSave">Spara</button>'}${canShare ? '<button id="mShare">Dela GPX</button>' : ''}<button id="mLink">Dela länk</button></div><div id="mMsg" style="font-size:13px;color:#555;margin-top:4px"></div>` : ''}`);
   panel.querySelectorAll('.mseg button').forEach(bt => bt.onclick = () => { planMode = bt.dataset.m; ls.set('planMode', planMode); drawMode(); planDraw(); });
   if ($('mFollow')) $('mFollow').onchange = e => { follow = e.target.checked; ls.set('follow', follow ? '1' : '0'); };
   if ($('dPen')) $('dPen').onclick = () => { drawPen = !drawPen; drawMode(); planDraw(); };
@@ -1518,8 +1713,20 @@ function planDraw(msg) {
     $('mProf').onchange = e => { planProfile = e.target.value; ls.set('planProfile', planProfile); planDraw(); };
     if ($('mSpdV')) $('mSpdV').onchange = e => { ls.set('planSpeed', String(Math.max(1, Math.min(150, +e.target.value || 25)))); planDraw(); };
   }
-  $('mUndo').onclick = () => { if (planBusy) return; planItems.pop(); planDraw(); };
-  $('mClear').onclick = () => { if (planBusy) return; planItems = []; planDraw(); };
+  $('mUndo').onclick = () => { if (planBusy) return; if (planSel) { planSel = null; planCut = null; return planDraw(); } const h = planHist.pop(); if (h) { planItems = h.items; planIns = h.ins; } else planItems.pop(); planDraw(); };
+  $('mClear').onclick = () => { if (planBusy) return; planSnap(); planItems = []; planIns = null; planSel = null; planCut = null; planDraw(); };
+  const on = (id, f) => { if ($(id)) $(id).onclick = f; };
+  const det = panel.querySelector('.pedit'); if (det) det.ontoggle = () => { planEditOpen = det.open; };
+  on('eRev', () => { planSnap(); planItems = [{k:'line', p:planRoute.slice().reverse()}]; planIns = null; planDraw(); });
+  on('eStart', () => { planSel = 'start'; drawMode(); planDraw(); });
+  on('eEnd', () => { planSel = 'end'; drawMode(); planDraw(); });
+  on('eCut', () => { planSel = 'cutA'; planCut = null; drawMode(); planDraw(); });
+  on('eIns', () => { planSnap(); planIns = planIns === null ? 0 : null; if (planIns === 0 && planItems.length > 1) { planItems = [{k:'line', p:planRoute.slice()}]; } planDraw(); });
+  on('eCancel', () => { planSel = null; planCut = null; drawMode(); planDraw(); });
+  on('eDel', () => planCutApply(false));
+  on('eRedo', () => planCutApply(true));
+  on('mLink', () => shareLink(planName || 'Tur', planRoute, $('mMsg')));
+  on('mOver', () => planSave(false, true));
   $('mDone').onclick = () => setPlan(false);
   if (b.pts.length > 1) {
     $('mName').oninput = e => planName = e.target.value;
@@ -1527,8 +1734,9 @@ function planDraw(msg) {
     if (canShare) $('mShare').onclick = () => planSave(true);
   }
   if (planExtra) planExtra();
+  if (b.pts.length > 1 && !msg) planProfFill(b, d);
 }
-async function planSave(share) {
+async function planSave(share, overwrite) {
   const name = (planName || '').trim() || 'Tur ' + today();
   const file = name.replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/\s+/g, ' ').trim().replace(/ /g, '-') + '.gpx';
   const pts = planRoute.map(q => [r5(q[0]), r5(q[1])]);
@@ -1539,8 +1747,16 @@ async function planSave(share) {
     catch (e) { if (e && e.name !== 'AbortError') msg.textContent = 'Kunde inte dela – tryck Spara i stället.'; }
     return;
   }
+  const old = overwrite && tracks.find(t => t.id === planEditId);
+  if (old) {
+    old.name = name; old.segs = [pts]; delete old.runs; delete old._e; delete old.prof;
+    saveTracks(); drawTrack(old); renderTracks();
+    msg.textContent = 'Ändringarna är sparade i Spår.';
+    return;
+  }
   download(file, blob);
-  addTrack({id:newId(), name, type:'tur', created:Date.now(), segs:[pts], vis:true});
+  const nt = {id:newId(), name, type:'tur', created:Date.now(), segs:[pts], vis:true};
+  addTrack(nt); if (overwrite === false && planEditId) planEditId = nt.id;
   msg.textContent = `Sparad som ${file} i Hämtade filer och under Spår.`;
 }
 function planReady() {   // hämta stigar runt kartan och lägg in synliga GPX-spår
@@ -1557,6 +1773,7 @@ function setPlan(on) {
     if (map.getZoom() < 13) map.setZoom(14);
   } else {
     planItems = []; planRoute = []; planExtra = null; inkPts && inkClear(); planGroup.clearLayers(); hidePanel('plan');
+    planEditId = null; planIns = null; planSel = null; planCut = null; planHist = []; if (profMk) { map.removeLayer(profMk); profMk = null; }
     gpxUnmerge(); planGpx = 0; gapCache.clear();
   }
   drawMode();
@@ -1564,7 +1781,9 @@ function setPlan(on) {
 const setMeasure = setPlan;
 $('bMeas').onclick = () => setPlan(!planning);
 map.on('click', async e => {
-  if (!planning || planBusy || planMode === 'draw') return;
+  if (!planning || planBusy) return;
+  if (planSel && planSel !== 'cutDone') return planEditTap(e.latlng);
+  if (planMode === 'draw' || planSel) return;
   const ll = e.latlng;
   planBusy = true;
   const slow = setTimeout(() => planDraw('Hämtar stigarna här…'), 300);
@@ -1577,22 +1796,24 @@ map.on('click', async e => {
     const ed = nearestEdge(ll, tapTol(ll));
     if (!ed) return planDraw('Ingen stig precis där – tryck närmare en stig eller zooma in.');
     const sg = segmentAt(ed[0], ed[1]), i = planItems.findIndex(x => x.k === 'seg' && x.key === sg.key);
-    if (i >= 0) planItems.splice(i, 1);
+    if (i >= 0) { planSnap(); planItems.splice(i, 1); }
+    else if (planIns != null) { sg.k = 'seg'; planAdd(sg); }
     else {
       sg.k = 'seg';
       const touches = id => sg.ids[0] === id || sg.ids[sg.ids.length - 1] === id;
       // lägg biten i den ände av turen som den hänger ihop med
+      planSnap();
       if (planItems.length > 1 && planEnds.startId != null && !touches(planEnds.endId) && touches(planEnds.startId)) planItems.unshift(sg); else planItems.push(sg);
     }
   } else {
     const q = [ll.lat, ll.lng], ed = follow && !err ? nearestEdge(ll, tapTol(ll)) : null;
-    planItems.push(ed ? {k:'pt', q:projOn(ed, q), e:ed, on:follow} : {k:'pt', q, e:null, on:follow});
+    planAdd(ed ? {k:'pt', q:projOn(ed, q), e:ed, on:follow} : {k:'pt', q, e:null, on:follow});
   }
   planDraw();
 });
 // Rita: ett finger ritar, två fingrar zoomar
 function drawMode() {
-  const on = planning && planMode === 'draw' && drawPen;
+  const on = planning && planMode === 'draw' && drawPen && !planSel;
   if (on) map.dragging.disable(); else map.dragging.enable();
   map.getContainer().classList.toggle('drawmode', on);
 }
@@ -1621,7 +1842,7 @@ function inkTo(p) {
 }
 function inkClear() { inkPts = null; ink.clearRect(0, 0, inkC.width, inkC.height); }
 mapEl.addEventListener('pointerdown', e => {
-  if (!planning || planMode !== 'draw' || !drawPen || e.target.closest('.leaflet-control, #panel')) return;
+  if (!planning || planMode !== 'draw' || !drawPen || planSel || e.target.closest('.leaflet-control, #panel')) return;
   drawPtrs.add(e.pointerId);
   if (drawPtrs.size > 1) { inkClear(); return; }   // två fingrar = zooma, inte rita
   inkStart(cPt(e));
@@ -1639,7 +1860,7 @@ const drawEnd = e => {
   if (pts.length < 2) return;
   // till kartkoordinater, och glesa ut punkter som ligger närmare än ca 3 px (formen behålls)
   const sim = simplifyPx(pts, 1.2);
-  planItems.push({k:'line', p:sim.map(p => { const ll = map.containerPointToLatLng(L.point(p[0], p[1])); return [ll.lat, ll.lng]; })});
+  planAdd({k:'line', p:sim.map(p => { const ll = map.containerPointToLatLng(L.point(p[0], p[1])); return [ll.lat, ll.lng]; })});
   planDraw();
 };
 function simplifyPx(pts, tol) {
@@ -1856,9 +2077,40 @@ async function trackNetLoad() {
     for (const [S, W] of want.values()) { if (n++ >= 12) break; try { await ensureBox(S, W, S + 0.07, W + 0.14); } catch (e) { break; } if (drawer.classList.contains('open')) renderTracks(); }
   } finally { trkLoading = false; }
 }
+function trackPts(t) { const all = []; t.segs.forEach(sg => sg.forEach(q => { const z = all[all.length - 1]; if (!z || z[0] !== q[0] || z[1] !== q[1]) all.push([q[0], q[1]]); })); return all; }
 function timeTxt(t) {
   const e = estSecs(t), r = realSecs(t), P = planProfile === 'own' ? {icon:'⏱️'} : prof();
-  return `${P.icon} ca ${dur(e.secs)}${e.full ? '' : ' (preliminär)'}${r ? ` · körd tid ${dur(r)}` : ''}`;
+  const climb = ownSpeed() || !t.prof ? 0 : t.prof.up * (prof().climb || 0);
+  return `${P.icon} ca ${dur(e.secs + climb)}${e.full ? '' : ' (preliminär)'}${r ? ` · körd tid ${dur(r)}` : ''}${t.prof ? ` · ↗ ${Math.round(t.prof.up)} m` : ''}`;
+}
+// räkna höjdprofil för spåren i bakgrunden (en i taget), sparas med spåret
+let profBusy = false;
+async function trackProfiles() {
+  if (profBusy) return; profBusy = true;
+  try {
+    for (const t of tracks) {
+      if (t.prof) continue;
+      const pts = trackPts(t); if (pts.length < 2) continue;
+      const r = await elevProfile(pts).catch(() => null);
+      if (!r) continue;
+      t.prof = {up:r.up, down:r.down, min:r.min, max:r.max};
+      saveTracks();
+      if (drawer.classList.contains('open')) renderTracks($('dMsg').innerHTML);
+    }
+  } finally { profBusy = false; }
+}
+function trackProfPanel(t) {
+  closeDrawer();
+  if (!t.vis) { t.vis = true; drawTrack(t); saveTracks(); } if (!map.hasLayer(gpxGroup)) gpxGroup.addTo(map);
+  fitTrack(t);
+  showPanel('tprof', `<div class="ph"><h2>${esc(t.name)}</h2><button class="x" id="tpX">✕</button></div>
+    <div>${km(trackLen(t))} · ${timeTxt(t)}</div><div id="tpProf" class="prof"><small>Räknar höjdprofil…</small></div>
+    <div class="row"><button id="tpEdit">Redigera</button><button id="tpLink">Dela länk</button></div><div id="tpMsg" style="font-size:13px;color:#555"></div>`);
+  const close = () => { hidePanel('tprof'); if (profMk) { map.removeLayer(profMk); profMk = null; } };
+  $('tpX').onclick = close;
+  $('tpEdit').onclick = () => editTrack(t);
+  $('tpLink').onclick = () => shareLink(t.name, trackPts(t), $('tpMsg'));
+  elevProfile(trackPts(t)).then(r => { const el = $('tpProf'); if (!el) return; if (!r) el.innerHTML = '<small>Ingen höjddata här (kräver täckning eller sparad offline-karta).</small>'; else { el.innerHTML = profHtml(r); bindProf(el, r); } });
 }
 function drawTrack(t) {
   removeTrackLayer(t.id);
@@ -1981,10 +2233,10 @@ function renderTracks(msg) {
         <small><span style="color:${t.runs ? NEW_C : TRACK_C[t.type]}">■</span> ${TYPE_L[t.type]} · <span class="mono">${km(trackLen(t))}</span> · ${fmtDate(t.created)}</small>
         <small>${timeTxt(t)}</small>
         ${t.runs ? `<small style="color:${NEW_C}">${km(redLen(t))} saknas i OSM</small>` : ''}</span></label>
-      <div class="acts"><button data-a="zoom">Visa</button><button data-a="cmp">${t.runs ? 'Ta bort jämförelse' : 'Jämför med OSM'}</button><button data-a="share">Dela</button><button data-a="gpx">GPX</button><button data-a="del">Ta bort</button></div>
+      <div class="acts"><button data-a="zoom">Visa</button><button data-a="prof">Höjdprofil</button><button data-a="edit">Redigera</button><button data-a="link">Dela länk</button><button data-a="cmp">${t.runs ? 'Ta bort jämförelse' : 'Jämför med OSM'}</button><button data-a="share">Dela GPX</button><button data-a="gpx">GPX</button><button data-a="del">Ta bort</button></div>
     </div>`).join('') || '<p class="empty">Du har inga spår ännu. Ladda en GPX-fil från din Garmin, spela in ett spår eller spara en planerad tur. Spåren sparas bara på den här telefonen.</p>';
   if ($('tProf')) $('tProf').onchange = e => { planProfile = e.target.value; ls.set('planProfile', planProfile); renderTracks(); if (planning) planDraw(); };
-  if (drawer.classList.contains("open")) trackNetLoad();
+  if (drawer.classList.contains("open")) { trackNetLoad(); trackProfiles(); }
   list.querySelectorAll('.trk').forEach(el => {
     const t = tracks.find(x => x.id === el.dataset.id); if (!t) return;
     el.querySelector('.tv').onchange = e => { t.vis = e.target.checked; drawTrack(t); saveTracks(); if (t.vis && !map.hasLayer(gpxGroup)) gpxGroup.addTo(map); renderTracks(); };
@@ -1992,6 +2244,9 @@ function renderTracks(msg) {
       const act = b.dataset.a;
       if (act === 'zoom') { if (!t.vis) { t.vis = true; drawTrack(t); saveTracks(); } if (!map.hasLayer(gpxGroup)) gpxGroup.addTo(map); closeDrawer(); fitTrack(t); }
       if (act === 'share') shareTracks([t], t.name);
+      if (act === 'prof') trackProfPanel(t);
+      if (act === 'edit') editTrack(t);
+      if (act === 'link') shareLink(t.name, trackPts(t), $('dMsg'));
       if (act === 'gpx') download(fileName(t.name), new Blob([gpxXml([t])], {type:'application/gpx+xml'}));
       if (act === 'cmp') {
         if (t.runs) { delete t.runs; saveTracks(); drawTrack(t); return renderTracks(); }
@@ -2045,6 +2300,7 @@ $('gpxIn').addEventListener('change', async e => {
   }
   tracks.forEach(drawTrack);
   renderTracks();
+  openSharedLink();
   const r = await dbGet('misc', 'rec');
   if (r && r.segs) { rec = r; rec.paused = true; recPill(); recPanel('Du har en inspelning som inte avslutades. Tryck Fortsätt för att spela in vidare, eller avsluta och spara.'); }
 })();
@@ -2217,17 +2473,44 @@ async function search(q) {
 
 // ---------- Offline: spara stigar och leder för ett område ----------
 const ALV = [61.05, 13.6, 61.45, 14.45]; // Älvdalen med omnejd
+// Bakgrundskarta och höjddata för området sparas i en egen cache ("stigkarta-offline-v1") som aldrig rensas
+// automatiskt – till skillnad från kartrutor man bara har tittat på.
+const OFFC = 'stigkarta-offline-v1';
+async function offStats() {
+  let n = 0, mb = null;
+  try { n = (await (await caches.open(OFFC)).keys()).length; } catch (e) {}
+  try { const est = await navigator.storage.estimate(); mb = Math.round(est.usage / 1048576); } catch (e) {}
+  return {trails:await countSaved(), tiles:n, mb};
+}
+function tileRange(b, z) {
+  const n = 2 ** z, X = lng => Math.floor((lng + 180) / 360 * n), Y = lat => { const r = lat * Math.PI / 180; return Math.floor((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * n); };
+  return {x0:X(b[1]), x1:X(b[3]), y0:Y(b[2]), y1:Y(b[0])};
+}
+function countTiles(b, z0, z1) { let c = 0; for (let z = z0; z <= z1; z++) { const r = tileRange(b, z); c += (r.x1 - r.x0 + 1) * (r.y1 - r.y0 + 1); } return c; }
 $('bOff').onclick = async () => {
-  const saved = await countSaved();
-  showPanel('off', `<div>Sparar stigar, skidspår, skoterleder och skogsbilvägar i telefonen, så att de syns även utan täckning.</div>
-    <div style="font-size:13px;color:#555;margin-top:4px">${saved ? `Just nu sparat: ${saved} rutor (à ca 5 × 5 km).` : 'Inget sparat för offline än.'}</div>
-    <div class="row"><button id="oView">Området jag ser</button><button id="oAlv">Hela Älvdalen-trakten</button></div>
+  const st = await offStats();
+  const bl = base[curBase], maxZ = Math.min(16, bl.options.maxZoom || 16);
+  showPanel('off', `<div class="ph"><h2>Spara för offline</h2><button class="x" id="oX">✕</button></div>
+    <div>Sparar ett område i telefonen så att det fungerar utan täckning.</div>
+    <label class="lyr"><input type="checkbox" id="oTrails" checked disabled> Stigar, leder och skogsbilvägar</label>
+    <label class="lyr"><input type="checkbox" id="oBase" checked> Bakgrundskartan (${esc(curBase)})</label>
+    <label class="lyr"><input type="checkbox" id="oDem" checked> Höjdkurvor och höjddata</label>
+    <div class="row" style="align-items:center">Detalj: <select id="oZ">${[13, 14, 15, 16].filter(z => z <= maxZ).map(z => `<option value="${z}" ${z === Math.min(15, maxZ) ? 'selected' : ''}>${{13:'Översikt', 14:'Medel', 15:'Detaljerad', 16:'Mycket detaljerad'}[z]}</option>`).join('')}</select></div>
+    <div id="oEst" style="font-size:13px;color:#555"></div>
+    <div class="row"><button id="oView">Spara området jag ser</button><button id="oAlv">Hela Älvdalen-trakten</button></div>
     <div id="oMsg" style="margin-top:6px"></div>
-    <div style="font-size:13px;color:#555;margin-top:6px">Bakgrundskartan sparas för de delar du har tittat på. Bläddra igenom området i den zoom du vill ha innan du åker.</div>
-    <div class="row"><button id="oClose">Stäng</button></div>`);
-  $('oView').onclick = () => { const b = map.getBounds(); saveArea([b.getSouth(), b.getWest(), b.getNorth(), b.getEast()]); };
-  $('oAlv').onclick = () => saveArea(ALV);
-  $('oClose').onclick = () => hidePanel('off');
+    <div style="font-size:13px;color:#555;margin-top:6px">Sparat nu: ${st.trails} stigrutor (à ca 5 × 5 km), ${st.tiles} kartbilder${st.mb != null ? ` · appen använder ca ${st.mb} MB` : ''}.</div>
+    <div class="row"><button id="oDelMaps">Ta bort sparade kartbilder</button></div>`);
+  const viewB = () => { const b = map.getBounds(); return [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()]; };
+  const est = () => {
+    const z = +$('oZ').value, b = viewB(), n = ($('oBase').checked ? countTiles(b, 10, z) : 0) + ($('oDem').checked ? countTiles(b, 10, Math.min(z, 15)) : 0);
+    $('oEst').textContent = `Området du ser: ca ${n} kartbilder, ungefär ${Math.max(1, Math.round(n * ($('oBase').checked ? 0.025 : 0.015)))} MB.`;
+  };
+  ['oZ', 'oBase', 'oDem'].forEach(id => $(id).onchange = est); est();
+  $('oX').onclick = () => hidePanel('off');
+  $('oView').onclick = () => saveArea(viewB(), {base:$('oBase').checked, dem:$('oDem').checked, z:+$('oZ').value});
+  $('oAlv').onclick = () => saveArea(ALV, {base:$('oBase').checked, dem:$('oDem').checked, z:Math.min(+$('oZ').value, 14)});
+  $('oDelMaps').onclick = async () => { try { await caches.delete(OFFC); } catch (e) {} $('oMsg').textContent = 'Sparade kartbilder borttagna. Stigarna finns kvar.'; };
 };
 async function countSaved() {
   const d = await db(); if (!d) return 0;
@@ -2241,7 +2524,7 @@ async function countSaved() {
   });
 }
 let saving = false;
-async function saveArea(b) {
+async function saveArea(b, opt = {}) {
   if (saving) return;
   const msg = $('oMsg');
   const tiles = [];
@@ -2263,9 +2546,42 @@ async function saveArea(b) {
     }
   };
   await Promise.all([worker(), worker()]);
+  // bakgrundskarta och höjddata
+  const urls = [];
+  if (opt.base || opt.dem) {
+    let z1 = opt.z || 15;
+    const cnt = z => (opt.base ? countTiles(b, 10, z) : 0) + (opt.dem ? countTiles(b, 10, Math.min(z, 15)) : 0);
+    while (z1 > 12 && cnt(z1) > 6000) z1--;
+    const bl = base[curBase];
+    for (let z = 10; z <= z1; z++) {
+      const r = tileRange(b, z);
+      for (let x = r.x0; x <= r.x1; x++) for (let y = r.y0; y <= r.y1; y++) {
+        if (opt.base && z <= (bl.options.maxZoom || 19)) { const sd = bl.options.subdomains || 'abc'; urls.push([L.Util.template(bl._url, {s:sd[Math.abs(x + y) % sd.length], z, x, y, r:''}), 'no-cors']); }
+        if (opt.dem && z <= 15) urls.push([DEM(z).replace('{x}', x).replace('{y}', y), 'cors']);
+      }
+    }
+    if (z1 < (opt.z || 15)) failed += 0;
+  }
+  let tdone = 0, tfail = 0;
+  if (urls.length) {
+    let cache; try { cache = await caches.open(OFFC); } catch (e) {}
+    const showT = () => { if ($('oMsg')) $('oMsg').innerHTML = `Stigar klara. Sparar kartbilder… <b>${tdone} av ${urls.length}</b>${tfail ? ` (${tfail} misslyckades)` : ''}`; };
+    showT();
+    let k = 0;
+    const tw = async () => {
+      while (k < urls.length) {
+        const [u, mode] = urls[k++];
+        try {
+          if (cache && !(await cache.match(u))) { const res = await fetch(u, {mode}); if (res.ok || res.type === 'opaque') await cache.put(u, res); else tfail++; }
+        } catch (e) { tfail++; }
+        tdone++; if (tdone % 10 === 0 || tdone === urls.length) showT();
+      }
+    };
+    await Promise.all([tw(), tw()]);   // lugnt tempo – kartservrarna är gratis och drivs ideellt
+  }
   saving = false;
   const m = $('oMsg');
-  if (m) m.innerHTML = failed ? `Klart, men ${failed} rutor kunde inte hämtas. Tryck igen för att försöka på nytt.` : `<b>Klart!</b> ${tiles.length} rutor sparade för offline.`;
+  if (m) m.innerHTML = (failed || tfail) ? `Klart, men ${failed ? failed + ' stigrutor' : ''}${failed && tfail ? ' och ' : ''}${tfail ? tfail + ' kartbilder' : ''} kunde inte hämtas. Tryck igen för att hämta det som saknas.` : `<b>Klart!</b> ${tiles.length} stigrutor${urls.length ? ` och ${urls.length} kartbilder` : ''} sparade för offline.`;
 }
 
 let timer;

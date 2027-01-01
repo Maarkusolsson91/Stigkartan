@@ -1,12 +1,12 @@
 // Sparar appen och kartrutor du har tittat på, så att den startar även utan täckning
-const APP = 'stigkarta-app-v47', TILES = 'stigkarta-rutor-v1', MAX_TILES = 6000;
+const APP = 'stigkarta-app-v48', TILES = 'stigkarta-rutor-v1', OFF = 'stigkarta-offline-v1', MAX_TILES = 6000;
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js',
   'https://cdn.jsdelivr.net/npm/leaflet-rotate@0.2.8/dist/leaflet-rotate.js'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(APP).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(k => Promise.all(k.filter(n => n !== APP && n !== TILES).map(n => caches.delete(n)))));
+  e.waitUntil(caches.keys().then(k => Promise.all(k.filter(n => n !== APP && n !== TILES && n !== OFF).map(n => caches.delete(n)))));
   self.clients.claim();
 });
 const isTile = u => /tile\.openstreetmap|opentopomap|arcgisonline|opensnowmap|waymarkedtrails|elevation-tiles-prod/.test(u);
@@ -19,7 +19,7 @@ self.addEventListener('fetch', e => {
   if (r.method !== 'GET') return; // Overpass-anrop går alltid direkt till nätet
   if (isTile(r.url)) {
     e.respondWith(caches.open(TILES).then(async c => {
-      const hit = await c.match(r);
+      const hit = (await caches.open(OFF).then(o => o.match(r.url))) || await c.match(r);
       const net = fetch(r).then(res => { if (res.ok || res.type === 'opaque') { c.put(r, res.clone()); trim(c); } return res; }).catch(() => hit);
       return hit || net;
     }));
