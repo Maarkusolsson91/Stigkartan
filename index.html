@@ -380,45 +380,71 @@ const Contours = L.GridLayer.extend({
 overlays['Höjdkurvor'] = new Contours({pane:'cont', minZoom:10, maxZoom:19, attribution:'Höjddata: AWS'});
 
 // ---------- Snödjup från SMHI:s mätstationer ----------
-// SMHI:s öppna data (CC BY 4.0): senaste snödjupet vid varje station, mätt kl 07 svensk tid.
-// Hämtas högst var tredje timme och sparas, så att lagret syns även utan täckning.
+// SMHI:s öppna data (CC BY 4.0). SMHI har ingen gemensam hämtning för alla stationers snödjup, så appen hämtar
+// stationslistan (sparas en vecka) och sedan senaste mätningen för stationerna som syns på kartan, några i taget.
+// Varje stations värde sparas och hämtas om högst var tredje timme.
 const SMHI = 'https://opendata-download-metobs.smhi.se/api/version/latest/parameter/8';
 const snowC = cm => cm == null ? '#999' : cm <= 0 ? '#a58a64' : cm < 10 ? '#bfe3f7' : cm < 30 ? '#7cc1ea' : cm < 60 ? '#3b8fd1' : cm < 100 ? '#1f5fae' : '#4b2a8f';
 const snowTxt = v => v === -0.02 ? 'fläckvis snö' : v === -0.01 ? 'under 1 cm' : v === 0 ? 'barmark' : Math.round(v * 100) + ' cm';
-async function snowData(force) {
-  const old = await dbGet('misc', 'snow').catch(() => null);
-  if (!force && old && Date.now() - old.t < 3 * 3600e3) return old;
+const smhiGet = async u => { const r = await fetch(u, {signal:AbortSignal.timeout(25000)}); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); };
+let snowStations = null, snowVals = null;
+async function snowStationList() {
+  if (snowStations) return snowStations;
+  const old = await dbGet('misc', 'snowSt').catch(() => null);
+  if (old && Date.now() - old.t < 7 * 86400e3) return snowStations = old.list;
   try {
-    const get = async u => { const r = await fetch(u, {signal:AbortSignal.timeout(20000)}); if (!r.ok) throw new Error(r.status); return r.json(); };
-    const [d, p] = await Promise.all([get(SMHI + '/station-set/all/period/latest-day/data.json'), get(SMHI + '.json').catch(() => null)]);
-    const pos = new Map(((p && p.station) || []).map(s => [String(s.key ?? s.id), s]));
-    const list = [];
-    for (const s of d.value || d.station || []) {
-      const v = (s.value || []).filter(x => x && x.value != null).pop(); if (!v) continue;
-      const st = pos.get(String(s.key)) || {}, lat = s.latitude ?? st.latitude, lon = s.longitude ?? st.longitude;
-      if (lat == null || lon == null) continue;
-      list.push({n:s.name || st.name || '', lat, lon, h:s.height ?? st.height, v:+v.value, d:v.date});
-    }
-    const out = {t:Date.now(), list};
-    dbPut('misc', 'snow', out);
-    return out;
-  } catch (e) { if (old) return {...old, stale:true}; throw e; }
+    const p = await smhiGet(SMHI + '.json');
+    const list = (p.station || []).filter(x => x.active && x.latitude != null).map(x => ({k:String(x.key ?? x.id), n:x.name, lat:x.latitude, lon:x.longitude, h:x.height}));
+    dbPut('misc', 'snowSt', {t:Date.now(), list});
+    return snowStations = list;
+  } catch (e) { if (old) return snowStations = old.list; throw e; }
+}
+async function snowValue(k) {
+  if (!snowVals) snowVals = (await dbGet('misc', 'snowV').catch(() => null)) || {};
+  const o = snowVals[k];
+  if (o && Date.now() - o.t < 3 * 3600e3) return o;
+  try {
+    const d = await smhiGet(`${SMHI}/station/${k}/period/latest-months/data.json`);
+    const v = (d.value || []).filter(x => x && x.value != null && x.value !== '').pop();
+    snowVals[k] = v ? {t:Date.now(), v:+v.value, d:v.date} : {t:Date.now(), v:null};
+    dbPut('misc', 'snowV', snowVals);
+    return snowVals[k];
+  } catch (e) { if (o) return {...o, stale:true}; throw e; }
 }
 const SnowLayer = L.LayerGroup.extend({
-  onAdd(m) { L.LayerGroup.prototype.onAdd.call(this, m); this.load(); },
-  async load(force) {
-    try {
-      const data = await snowData(force); if (!this._map) return;
-      this.clearLayers();
-      for (const s of data.list) {
-        const cm = s.v <= 0 ? 0 : Math.round(s.v * 100), when = new Date(s.d);
-        const icon = L.divIcon({className:'snowm', iconSize:null, html:`<span style="background:${snowC(cm)};color:${cm >= 30 ? '#fff' : '#123'}">${s.v > 0 ? cm : s.v === 0 ? '0' : '~'}</span>`});
-        const mk = L.marker([s.lat, s.lon], {icon, keyboard:false});
-        mk.bindPopup(`<b>${esc(s.n)}</b><br>Snödjup: <b>${snowTxt(s.v)}</b><br>Mätt ${when.toLocaleDateString('sv-SE', {day:'numeric', month:'short'})} kl ${when.toLocaleTimeString('sv-SE', {hour:'2-digit', minute:'2-digit'})}${s.h != null ? ` · ${Math.round(s.h)} m ö.h.` : ''}<br><small>Källa: SMHI. Snödjupet gäller mätplatsen – i skog och på höjder kan det skilja mycket.</small>${data.stale ? '<br><small>Kunde inte hämta nya värden – visar senast hämtade.</small>' : ''}`);
-        mk.addTo(this);
+  onAdd(m) { L.LayerGroup.prototype.onAdd.call(this, m); this._shown = new Map(); m.on('moveend', this.update, this); this.update(); },
+  onRemove(m) { m.off('moveend', this.update, this); this._gen = (this._gen || 0) + 1; L.LayerGroup.prototype.onRemove.call(this, m); },
+  async update() {
+    const m = this._map; if (!m) return;
+    const gen = this._gen = (this._gen || 0) + 1;
+    let list;
+    try { list = await snowStationList(); }
+    catch (e) { say('Kunde inte hämta snödjup från SMHI (' + e.message + '). Försök igen när du har täckning.'); return; }
+    if (gen !== this._gen || !this._map) return;
+    const bb = m.getBounds().pad(0.3), c = m.getCenter();
+    const want = list.filter(s => bb.contains([s.lat, s.lon]) && !this._shown.has(s.k))
+      .sort((a, b) => m.distance(c, [a.lat, a.lon]) - m.distance(c, [b.lat, b.lon])).slice(0, 30);
+    if (!want.length) { if (!this._shown.size) say('Inga snödjupsstationer här – zooma ut för att se närmaste.'); return; }
+    say('Hämtar snödjup…');
+    let i = 0, fail = 0, shown = 0;
+    const worker = async () => {
+      while (i < want.length && gen === this._gen) {
+        const s = want[i++];
+        try { const v = await snowValue(s.k); if (gen !== this._gen) return; if (v.v != null) { this.addStation(s, v); shown++; } }
+        catch (e) { fail++; }
       }
-      if (!data.list.length) say('SMHI har inga snödjupsmätningar från det senaste dygnet.');
-    } catch (e) { say('Kunde inte hämta snödjup från SMHI. Försök igen när du har täckning.'); }
+    };
+    await Promise.all([worker(), worker()]);
+    if (gen !== this._gen) return;
+    say(fail && !shown && !this._shown.size ? 'Kunde inte hämta snödjup från SMHI. Försök igen när du har täckning.' : '');
+  },
+  addStation(s, o) {
+    if (this._shown.has(s.k)) return;
+    const cm = o.v <= 0 ? 0 : Math.round(o.v * 100), when = new Date(o.d), days = (Date.now() - o.d) / 86400e3;
+    const icon = L.divIcon({className:'snowm', iconSize:null, html:`<span style="background:${snowC(cm)};color:${cm >= 30 ? '#fff' : '#123'};${days > 3 ? 'opacity:.55' : ''}">${o.v > 0 ? cm : o.v === 0 ? '0' : '~'}</span>`});
+    const mk = L.marker([s.lat, s.lon], {icon, keyboard:false});
+    mk.bindPopup(`<b>${esc(s.n)}</b><br>Snödjup: <b>${snowTxt(o.v)}</b><br>Mätt ${when.toLocaleDateString('sv-SE', {day:'numeric', month:'short'})}${days > 3 ? ` (för ${Math.round(days)} dagar sedan)` : ''}${s.h != null ? ` · ${Math.round(s.h)} m ö.h.` : ''}<br><small>Källa: SMHI. Snödjupet gäller mätplatsen – i skog och på höjder kan det skilja mycket.</small>${o.stale ? '<br><small>Kunde inte hämta nytt värde – visar senast hämtade.</small>' : ''}`);
+    mk.addTo(this); this._shown.set(s.k, mk);
   }
 });
 overlays['Snödjup (SMHI)'] = new SnowLayer({attribution:'Snödjup: SMHI'});
@@ -436,7 +462,7 @@ Object.values(base).forEach(l => l.setZIndex(0));
 overlays['Pister (OpenSnowMap)'].setZIndex(5);
 
 const scaleCtl = L.control.scale({imperial:false}).addTo(map);
-const VERSION = 'v46';
+const VERSION = 'v47';
 map.attributionControl.setPrefix('Stigkartan ' + VERSION);
 
 const $ = id => document.getElementById(id);
