@@ -61,7 +61,7 @@ button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:tra
 #panel[hidden]{display:none}
 #panel .row{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 #panel button:not(.res):not(.tgl){display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:38px;padding:0 12px;border:1px solid var(--line);border-radius:9px;background:var(--btn);font-weight:500;font-size:13.5px;box-shadow:0 1px 2px #0001}
-#panel :is(#rGo,#mSave,#rStop,#mGo,#oView,#sForm button,#mDone,#rAgain){background:var(--acc)!important;border-color:var(--acc)!important;color:#fff}
+#panel :is(#rGo,#rStop,#mGo,#sForm button,#rAgain){background:var(--acc)!important;border-color:var(--acc)!important;color:#fff}
 #panel input{font:inherit;font-size:16px;min-height:38px;border-radius:9px;border:1px solid var(--line);background:#fff;padding:0 12px;flex:1}
 #panel b.big{font-size:20px;font-family:'IBM Plex Mono',monospace}
 #panel label{display:flex;align-items:center;gap:10px;margin-top:10px}
@@ -140,6 +140,9 @@ input[type=checkbox],#panel input[type=checkbox]{flex:none;min-height:0!importan
 .pedit-msg{margin-top:6px;padding:6px 8px;background:#fff4e0;border-radius:8px;font-size:14px}
 .parrow{background:none;border:0}.parrow span{display:inline-block;color:#fff;font-size:15px;text-shadow:0 0 2px #000,0 0 3px #e0141e;line-height:1}
 #panel[data-owner=plan]{max-height:46vh}
+.rarrow{background:none;border:0}.rarrow svg{display:block;filter:drop-shadow(0 0 1px rgba(0,0,0,.5))}
+.rend{background:none;border:0}.rend span{display:inline-block;transform:translate(-50%,-50%);padding:2px 7px;border-radius:10px;font:700 11px/1.3 system-ui,sans-serif;color:#fff;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4);white-space:nowrap}
+.rstart span{background:#1f8a3b}.rgoal span{background:#111}
 </style>
 </head>
 <body>
@@ -471,7 +474,7 @@ Object.values(base).forEach(l => l.setZIndex(0));
 overlays['Pister (OpenSnowMap)'].setZIndex(5);
 
 const scaleCtl = L.control.scale({imperial:false}).addTo(map);
-const VERSION = 'v48';
+const VERSION = 'v49';
 map.attributionControl.setPrefix('Stigkartan ' + VERSION);
 
 const $ = id => document.getElementById(id);
@@ -1671,10 +1674,7 @@ function planDraw(msg) {
   b.legs.forEach(p => p.length > 1 && L.polyline(p, st).addTo(planGroup));
   b.dots.forEach(p => L.polyline(p, {...st, weight:4, opacity:.8, dashArray:'2 9'}).addTo(planGroup));
   planItems.forEach(it => it.k === 'pt' && L.circleMarker(it.q, {radius:5, color:'#fff', weight:2, fillColor:'#e0141e', fillOpacity:1, interactive:false}).addTo(planGroup));
-  if (b.pts.length) L.circleMarker(b.pts[0], {radius:7, color:'#fff', weight:2, fillColor:'#111', fillOpacity:1, interactive:false}).addTo(planGroup);
-  if (b.pts.length > 1 && !isLoop(b.pts)) L.circleMarker(b.pts[b.pts.length - 1], {radius:6, color:'#111', weight:2, fillColor:'#fff', fillOpacity:1, interactive:false}).addTo(planGroup);
-  if (b.pts.length > 3) { const k = Math.floor(b.pts.length / 2), a = map.latLngToContainerPoint(b.pts[k - 1]), c = map.latLngToContainerPoint(b.pts[k]); const ang = Math.atan2(c.y - a.y, c.x - a.x) * 180 / Math.PI;
-    L.marker(b.pts[k], {interactive:false, icon:L.divIcon({className:'parrow', iconSize:null, html:`<span style="transform:translate(-50%,-50%) rotate(${ang}deg)">➤</span>`})}).addTo(planGroup); }
+  routeDecor(b.pts, planGroup, {color:'#e0141e'});
   if (planCut && planCut.a) { L.circleMarker(planCut.a.q, {radius:7, color:'#fff', weight:2, fillColor:'#f08c00', fillOpacity:1, interactive:false}).addTo(planGroup);
     if (planCut.b) { const part = [planCut.a.q, ...b.pts.slice(planCut.a.i + 1, planCut.b.i + 1), planCut.b.q]; L.polyline(part, {...st, color:'#f08c00', weight:8}).addTo(planGroup); L.circleMarker(planCut.b.q, {radius:7, color:'#fff', weight:2, fillColor:'#f08c00', fillOpacity:1, interactive:false}).addTo(planGroup); } }
   const d = runLen(b.pts), closed = b.pts.length > 2 && map.distance(b.pts[0], b.pts[b.pts.length - 1]) < 30;
@@ -1698,7 +1698,7 @@ function planDraw(msg) {
       <div class="row">${planSel === 'cutDone' ? '<button id="eDel">Ta bort delen</button><button id="eRedo">Rita om delen</button>' : ''}<button id="eCancel">Avbryt</button></div>` : ''}
     ${!planSel && b.pts.length > 1 ? `<details class="pedit" ${planEditOpen || planIns != null ? 'open' : ''}><summary>Redigera turen</summary>
       <div class="row"><button id="eRev">⇄ Vänd riktning</button><button id="eStart">Ny start</button><button id="eEnd">Nytt slut</button></div>
-      <div class="row"><button id="eCut">Markera en del</button><button id="eIns">${planIns === 0 ? 'Lägger till i början' : planIns != null ? 'Lägger till i mitten' : 'Lägger till i slutet'}</button></div>
+      <div class="row"><button id="eCut">Markera en del</button><button id="eIns" class="${planIns != null ? 'on' : ''}">${planIns === 0 ? 'Lägger till i början' : planIns != null ? 'Lägger till i mitten' : 'Lägger till i slutet'}</button></div>
       ${planIns != null ? '<div style="font-size:13px;color:#555">Det du lägger till nu hamnar ' + (planIns === 0 ? 'före starten' : 'i luckan') + ' och kopplas ihop med resten av turen.</div>' : ''}
     </details>` : ''}
     ${b.dots.length ? '<div style="font-size:13px;color:#555;margin-top:4px">Prickat: hittade ingen stig där, så den biten går rakt.</div>' : ''}
@@ -1995,7 +1995,7 @@ const TYPE_L = {gpx:'Importerat', rec:'Inspelat', tur:'Planerad tur'};
 const runLen = p => { let d = 0; for (let i = 1; i < p.length; i++) d += map.distance(p[i - 1], p[i]); return d; };
 let tracks = [];
 const trackLayers = new Map();
-gpxGroup.on('add', () => trackLayers.forEach(g => g.eachLayer(l => l.bringToBack()))); // spåren under lederna
+gpxGroup.on('add', () => trackLayers.forEach(g => g.eachLayer(l => l.bringToBack && l.bringToBack()))); // spåren under lederna
 const saveTracks = () => dbPut('misc', 'tracks', tracks);
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const trackLen = t => t.segs.reduce((a, sg) => a + runLen(sg), 0);
@@ -2112,6 +2112,27 @@ function trackProfPanel(t) {
   $('tpLink').onclick = () => shareLink(t.name, trackPts(t), $('tpMsg'));
   elevProfile(trackPts(t)).then(r => { const el = $('tpProf'); if (!el) return; if (!r) el.innerHTML = '<small>Ingen höjddata här (kräver täckning eller sparad offline-karta).</small>'; else { el.innerHTML = profHtml(r); bindProf(el, r); } });
 }
+// Start, mål och riktningspilar (en per km, glesare på långa turer) för en linje
+function bearingDeg(a, b) { const k = Math.cos(a[0] * Math.PI / 180); return Math.atan2((b[1] - a[1]) * k, b[0] - a[0]) * 180 / Math.PI; }
+function routeDecor(pts, g, opt = {}) {
+  if (!pts || pts.length < 2) return;
+  const Ltot = runLen(pts), loop = map.distance(pts[0], pts[pts.length - 1]) < 40;
+  const step = Math.max(1000, Math.ceil(Ltot / 25 / 1000) * 1000);
+  let acc = 0, next = step;
+  for (let i = 1; i < pts.length && next < Ltot - 150; i++) {
+    const a = pts[i - 1], b = pts[i], d = map.distance(a, b);
+    while (next <= acc + d && next < Ltot - 150) {
+      const t = d ? (next - acc) / d : 0, q = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+      L.marker(q, {interactive:false, keyboard:false, rotateWithView:true, icon:L.divIcon({className:'rarrow', iconSize:[22, 22], iconAnchor:[11, 11],
+        html:`<svg viewBox="0 0 18 18" width="22" height="22" style="transform:rotate(${bearingDeg(a, b)}deg)"><path d="M9 2 L15.5 15 L9 11.4 L2.5 15 Z" fill="#fff" stroke="${opt.color || '#111'}" stroke-width="1.6" stroke-linejoin="round"/></svg>`})}).addTo(g);
+      next += step;
+    }
+    acc += d;
+  }
+  const mk = (q, cls, txt) => L.marker(q, {interactive:false, keyboard:false, zIndexOffset:500, icon:L.divIcon({className:'rend ' + cls, iconSize:null, html:`<span>${txt}</span>`})}).addTo(g);
+  if (loop) mk(pts[0], 'rstart', 'Start/Mål');
+  else { mk(pts[0], 'rstart', 'Start'); mk(pts[pts.length - 1], 'rgoal', 'Mål'); }
+}
 function drawTrack(t) {
   removeTrackLayer(t.id);
   if (!t.vis) return;
@@ -2119,8 +2140,9 @@ function drawTrack(t) {
   const pop = extra => () => `<b>${esc(t.name)}</b><br>${TYPE_L[t.type]} · ${km(len)} · ${fmtDate(t.created)}<br>${timeTxt(t)}${extra ? '<br>' + extra : ''}`;
   if (t.runs) t.runs.forEach(r => tapPopup(L.polyline(simp(r.p), {renderer, smoothFactor:2, color:r.n ? NEW_C : OSM_C, weight:r.n ? 5 : 4, opacity:.75, lineCap:'round'}), pop(`${r.n ? 'Saknas i OSM' : 'Finns i OSM'}: ${km(runLen(r.p))}`)).addTo(g));
   else t.segs.forEach(sg => tapPopup(L.polyline(simp(sg), {renderer, smoothFactor:2, color:TRACK_C[t.type] || TRACK_C.gpx, weight:4, opacity:.8, lineCap:'round'}), pop()).addTo(g));
+  routeDecor(trackPts(t), g, {color:t.runs ? '#111' : TRACK_C[t.type] || TRACK_C.gpx});
   g.addTo(gpxGroup);
-  if (map.hasLayer(gpxGroup)) g.eachLayer(l => l.bringToBack()); // under lederna
+  if (map.hasLayer(gpxGroup)) g.eachLayer(l => l.bringToBack && l.bringToBack()); // under lederna
   trackLayers.set(t.id, g);
 }
 function addTrack(t) {
