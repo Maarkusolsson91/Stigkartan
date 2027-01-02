@@ -213,10 +213,6 @@ const base = {
   'OpenTopoMap': L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {maxZoom:17, className:'basemap', attribution:'© OpenStreetMap, SRTM | © OpenTopoMap'}),
   'Satellit': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {maxZoom:19, className:'basemap', attribution:'© Esri'})
 };
-// Lantmäteriets topografiska karta (öppna data, CC0) – kräver en gratis API-nyckel som bara sparas i telefonen
-const LM_URL = k => `https://api.lantmateriet.se/open/topowebb-ccby/v1/wmts/token/${encodeURIComponent(k)}/1.0.0/topowebb/default/3857/{z}/{y}/{x}.png`;
-function lmLayer(k) { return L.tileLayer(LM_URL(k), {maxNativeZoom:14, maxZoom:19, className:'basemap', attribution:'© Lantmäteriet'}); }
-try { const k = localStorage.getItem('stigkarta.lmKey') || localStorage.getItem('lmKey'); if (k) base['Lantmäteriet'] = lmLayer(k); } catch (e) {}
 base['OSM standard'].addTo(map);
 
 // Lager som ligger under linjerna
@@ -395,6 +391,87 @@ const Contours = L.GridLayer.extend({
 });
 overlays['Höjdkurvor'] = new Contours({pane:'cont', minZoom:10, maxZoom:19, attribution:'Höjddata: AWS'});
 
+// ---------- Terrängskuggning ----------
+// Sluttningar skuggas som om solen stod i nordväst (som på topografiska kartor), räknat ur samma höjddata
+// som höjdkurvorna. Berg, dalar och raviner blir tydliga även där kartan annars är platt.
+const hsDone = new Map();
+async function hillshade(cz, cx, cy, cv) {
+  const Z = Math.min(cz, 13), sc = 2 ** (cz - Z), px = cx / sc | 0, py = cy / sc | 0;
+  const src = await demTile(Z, px, py); if (!src) return false;
+  const n = 256, sz = n / sc, ox = (cx % sc) * sz, oy = (cy % sc) * sz;
+  const at = (fx, fy) => { fx = Math.max(0, Math.min(255, fx)); fy = Math.max(0, Math.min(255, fy)); const x0 = fx | 0, y0 = fy | 0, x1 = Math.min(255, x0 + 1), y1 = Math.min(255, y0 + 1), tx = fx - x0, ty = fy - y0;
+    return (src[y0 * n + x0] * (1 - tx) + src[y0 * n + x1] * tx) * (1 - ty) + (src[y1 * n + x0] * (1 - tx) + src[y1 * n + x1] * tx) * ty; };
+  const lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * (py + 0.5) / 2 ** Z))), mpp = 40075016 * Math.cos(lat) / (n * 2 ** Z);   // meter per DEM-pixel
+  const g = cv.getContext('2d'), img = g.createImageData(n, n), d = img.data;
+  const az = 315 * Math.PI / 180, alt = 45 * Math.PI / 180, zf = 1.4;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const fx = ox + x / sc, fy = oy + y / sc;
+    const dzdx = (at(fx + 1, fy) - at(fx - 1, fy)) / (2 * mpp), dzdy = (at(fx, fy + 1) - at(fx, fy - 1)) / (2 * mpp);
+    const slope = Math.atan(zf * Math.hypot(dzdx, dzdy)), aspect = Math.atan2(dzdy, -dzdx);
+    const sh = Math.cos(Math.PI / 2 - alt) * Math.cos(slope) + Math.sin(Math.PI / 2 - alt) * Math.sin(slope) * Math.cos(az - aspect);   // 0..1, 0.71 = plan mark
+    const o = (y * n + x) * 4;
+    if (sh < 0.7) { d[o] = d[o + 1] = 20; d[o + 2] = 40; d[o + 3] = Math.min(125, (0.7 - sh) * 230); }
+    else if (sh > 0.74) { d[o] = d[o + 1] = 255; d[o + 2] = 235; d[o + 3] = Math.min(70, (sh - 0.74) * 250); }
+  }
+  g.putImageData(img, 0, 0);
+  return true;
+}
+const Hillshade = L.GridLayer.extend({
+  createTile(c, done) {
+    const cv = document.createElement('canvas'); cv.width = cv.height = 256;
+    const key = c.z + '/' + c.x + '/' + c.y, hit = hsDone.get(key);
+    if (hit) { cv.getContext('2d').drawImage(hit, 0, 0); setTimeout(() => done(null, cv), 0); return cv; }
+    hillshade(c.z, c.x, c.y, cv).catch(() => {}).then(ok => {
+      if (ok) { hsDone.set(key, cv); if (hsDone.size > 200) hsDone.delete(hsDone.keys().next().value); }
+      done(null, cv);
+    });
+    return cv;
+  }
+});
+map.createPane('shade', map.getPane('rotatePane') || undefined); map.getPane('shade').style.zIndex = 240; map.getPane('shade').style.pointerEvents = 'none';
+overlays['Terrängskuggning'] = new Hillshade({pane:'shade', minZoom:8, maxZoom:19, opacity:.9, attribution:'Höjddata: AWS'});
+
+// ---------- Vatten och myr ----------
+// Bäckar, älvar och myrar från OpenStreetMap, tydligt ritade ovanpå bakgrundskartan. Hämtas i egna rutor
+// (ca 5 × 5 km) bara när lagret är på, sparas i telefonen och fungerar sedan offline.
+const WATER_V = 1, WD = 0.05, WDO = 0.1;
+const waterQ = bb => `[out:json][timeout:90][bbox:${bb.map(x => x.toFixed(4)).join(',')}];(way[waterway~"^(stream|river|brook|canal|rapids)$"];way[natural=wetland];way[natural=water];);out geom;`;
+const Water = L.LayerGroup.extend({
+  onAdd(m) { L.LayerGroup.prototype.onAdd.call(this, m); this._t = new Map(); m.on('moveend', this.update, this); this.update(); },
+  onRemove(m) { m.off('moveend', this.update, this); L.LayerGroup.prototype.onRemove.call(this, m); this._t = new Map(); this.clearLayers(); },
+  async update() {
+    const m = this._map; if (!m) return;
+    if (m.getZoom() < 12) return say('Zooma in för att se bäckar och myrar.');
+    const b = m.getBounds(), want = [];
+    for (let i = Math.floor(b.getSouth() / WD); i <= Math.floor(b.getNorth() / WD); i++)
+      for (let j = Math.floor(b.getWest() / WDO); j <= Math.floor(b.getEast() / WDO); j++) if (!this._t.has(i + '_' + j)) want.push([i, j]);
+    for (const [i, j] of want) {
+      const id = i + '_' + j; if (!this._map || this._t.has(id)) continue;
+      this._t.set(id, 'loading');
+      let hit = await dbGet('misc', 'w' + id).catch(() => null), list = hit && hit.v === WATER_V && Date.now() - hit.t < 60 * 864e5 ? hit.list : null;
+      if (!list) {
+        say('Hämtar bäckar och myrar…');
+        try {
+          const d = await overpass(waterQ([i * WD, j * WDO, (i + 1) * WD, (j + 1) * WDO]));
+          list = d.elements.filter(el => el.geometry).map(el => ({w:el.tags.waterway || '', n:el.tags.natural || '', name:el.tags.name || '', g:line(el.geometry)}));
+          dbPut('misc', 'w' + id, {t:Date.now(), v:WATER_V, list});
+        } catch (e) { this._t.delete(id); if (hit) list = hit.list; else { say('Kunde inte hämta bäckar och myrar just nu.'); continue; } }
+        say('');
+      }
+      if (!this._map) return;
+      const g = L.layerGroup();
+      for (const o of list) {
+        if (o.n === 'wetland') L.polygon(o.g, {renderer, interactive:false, stroke:false, fillColor:'#4f9fb8', fillOpacity:.22}).addTo(g);
+        else if (o.n === 'water') L.polygon(o.g, {renderer, interactive:false, color:'#2b7bbf', weight:1, fillColor:'#7ec3ee', fillOpacity:.35}).addTo(g);
+        else { const big = o.w === 'river' || o.w === 'canal'; tapPopup(L.polyline(o.g, {renderer, color:'#1f72c9', weight:big ? 3.5 : 1.8, opacity:.9, lineCap:'round'}), () => `<b>${esc(o.name || (big ? 'Älv' : 'Bäck'))}</b>${o.name ? `<br>${big ? 'Älv' : 'Bäck'}` : ''}`).addTo(g); }
+      }
+      g.addTo(this); g.eachLayer(l => l.bringToBack && l.bringToBack());
+      this._t.set(id, g);
+    }
+  }
+});
+overlays['Bäckar och myrar'] = new Water({attribution:'© OpenStreetMap'});
+
 // ---------- Snödjup från SMHI:s mätstationer ----------
 // SMHI:s öppna data (CC BY 4.0). SMHI har ingen gemensam hämtning för alla stationers snödjup, så appen hämtar
 // stationslistan (sparas en vecka) och sedan senaste mätningen för stationerna som syns på kartan, några i taget.
@@ -478,7 +555,7 @@ Object.values(base).forEach(l => l.setZIndex(0));
 overlays['Pister (OpenSnowMap)'].setZIndex(5);
 
 const scaleCtl = L.control.scale({imperial:false}).addTo(map);
-const VERSION = 'v51';
+const VERSION = 'v52';
 map.attributionControl.setPrefix('Stigkartan ' + VERSION);
 
 const $ = id => document.getElementById(id);
@@ -540,40 +617,11 @@ function setBase(k) {
   Object.values(base).forEach(l => { if (map.hasLayer(l)) map.removeLayer(l); });
   base[k].addTo(map); curBase = k;
   if (k !== 'Satellit') mapKey = k;
-  $('mapLbl').textContent = mapKey === 'OpenTopoMap' ? 'Topo' : mapKey === 'Lantmäteriet' ? 'LM' : 'OSM';
+  $('mapLbl').textContent = mapKey === 'OpenTopoMap' ? 'Topo' : 'OSM';
   $('bMap').classList.toggle('on', k !== 'Satellit'); $('bSat').classList.toggle('on', k === 'Satellit');
   ls.set('base', k); ls.set('mapKey', mapKey);
 }
-// tryck för att växla OSM → Topo → Lantmäteriet → OSM
-$('bMap').onclick = () => {
-  if (curBase === 'Satellit') return setBase(mapKey);
-  const next = {'OSM standard':'OpenTopoMap', 'OpenTopoMap':'Lantmäteriet', 'Lantmäteriet':'OSM standard'}[mapKey] || 'OSM standard';
-  if (next === 'Lantmäteriet' && !base['Lantmäteriet']) { setBase('OSM standard'); return lmKeyPanel(); }
-  setBase(next);
-};
-function lmKeyPanel() {
-  showPanel('lmkey', `<div class="ph"><h2>Lantmäteriets karta</h2><button class="x" id="lkX">✕</button></div>
-    <div>Lantmäteriets topografiska karta har tydliga höjdkurvor, bäckar, myrar och fjällleder – samma kartbild som i appen Min karta, ner till skala 1:50 000. Den är öppna data och gratis, men Lantmäteriet kräver en egen API-nyckel.</div>
-    <ol style="padding-left:20px;margin:8px 0">
-      <li>Skapa ett gratis konto på Lantmäteriets <a href="https://geotorget.lantmateriet.se" target="_blank" rel="noopener">Geotorget</a>.</li>
-      <li>Beställ den öppna produkten <b>Topografisk webbkarta Visning, översiktlig</b> (kostar inget).</li>
-      <li>Skapa en API-nyckel för den och klistra in den här.</li>
-    </ol>
-    <div class="row"><input id="lkKey" placeholder="API-nyckel" autocomplete="off" value="${esc(ls.get('lmKey') || '')}"><button id="lkSave">Spara</button></div>
-    <div id="lkMsg" style="font-size:13px;color:#555;margin-top:4px">Nyckeln sparas bara i den här telefonen, aldrig i appens kod på GitHub.</div>
-    ${base['Lantmäteriet'] ? '<div class="row"><button id="lkDel">Ta bort nyckeln</button></div>' : ''}`);
-  $('lkX').onclick = () => hidePanel('lmkey');
-  if ($('lkDel')) $('lkDel').onclick = () => { ls.set('lmKey', ''); if (curBase === 'Lantmäteriet') setBase('OSM standard'); delete base['Lantmäteriet']; hidePanel('lmkey'); say('Nyckeln är borttagen.'); };
-  $('lkSave').onclick = () => {
-    const k = $('lkKey').value.trim(); if (!k) return;
-    $('lkMsg').textContent = 'Testar nyckeln…';
-    // prova att hämta en kartruta över Älvdalen innan nyckeln sparas
-    const img = new Image();
-    img.onload = () => { ls.set('lmKey', k); if (base['Lantmäteriet'] && map.hasLayer(base['Lantmäteriet'])) map.removeLayer(base['Lantmäteriet']); base['Lantmäteriet'] = lmLayer(k); hidePanel('lmkey'); setBase('Lantmäteriet'); say('Lantmäteriets karta är på. Tryck på kartknappen för att växla.'); };
-    img.onerror = () => { $('lkMsg').innerHTML = '<b>Nyckeln fungerade inte.</b> Kontrollera att den gäller för Topografisk webbkarta Visning, översiktlig, och att du har täckning.'; };
-    img.src = LM_URL(k).replace('{z}', 10).replace('{y}', 289).replace('{x}', 551);
-  };
-}
+$('bMap').onclick = () => setBase(curBase === 'Satellit' ? mapKey : (mapKey === 'OSM standard' ? 'OpenTopoMap' : 'OSM standard'));
 $('bSat').onclick = () => setBase('Satellit');
 setBase(curBase);
 
@@ -856,27 +904,13 @@ const xhair = L.DomUtil.create('div', 'xhair', map.getContainer());
 // skala + höjd ligger alltid precis ovanför källhänvisningen, hur hög den än blir
 { const attr = map.getContainer().querySelector('.leaflet-control-attribution'), corner = scaleCtl.getContainer().parentNode;
   if (attr && window.ResizeObserver) new ResizeObserver(() => { corner.style.bottom = (attr.offsetHeight + 4) + 'px'; }).observe(attr); }
-const demTiles = new Map();
 let gpsAlt = null;
-function demTile(z, x, y) {
-  const k = z + '/' + x + '/' + y;
-  if (demTiles.has(k)) return demTiles.get(k);
-  const p = fetch('https://s3.amazonaws.com/elevation-tiles-prod/terrarium/' + k + '.png')
-    .then(r => { if (!r.ok) throw 0; return r.blob(); }).then(b => createImageBitmap(b)).then(bm => {
-      const c = document.createElement('canvas'); c.width = bm.width; c.height = bm.height;
-      const g = c.getContext('2d', {willReadFrequently:true}); g.drawImage(bm, 0, 0);
-      return g.getImageData(0, 0, bm.width, bm.height);
-    }).catch(() => { demTiles.delete(k); return null; });
-  demTiles.set(k, p);
-  if (demTiles.size > 24) demTiles.delete(demTiles.keys().next().value);
-  return p;
-}
 async function elevAt(ll) {
   const z = 13, n = 2 ** z, x = (ll.lng + 180) / 360 * n, lr = ll.lat * Math.PI / 180, y = (1 - Math.log(Math.tan(lr) + 1 / Math.cos(lr)) / Math.PI) / 2 * n;
-  const img = await demTile(z, Math.floor(x), Math.floor(y)); if (!img) return null;
+  const el = await demTile(z, Math.floor(x), Math.floor(y)); if (!el) return null;
   // mjuk avläsning mellan de fyra närmaste punkterna
-  const W = img.width, px = (x - Math.floor(x)) * W - 0.5, py = (y - Math.floor(y)) * W - 0.5;
-  const at = (i, j) => { i = Math.max(0, Math.min(W - 1, i)); j = Math.max(0, Math.min(W - 1, j)); const o = (j * W + i) * 4, d = img.data; return d[o] * 256 + d[o + 1] + d[o + 2] / 256 - 32768; };
+  const W = 256, px = (x - Math.floor(x)) * W - 0.5, py = (y - Math.floor(y)) * W - 0.5;
+  const at = (i, j) => { i = Math.max(0, Math.min(W - 1, i)); j = Math.max(0, Math.min(W - 1, j)); return el[j * W + i]; };
   const i0 = Math.floor(px), j0 = Math.floor(py), fx = px - i0, fy = py - j0;
   return at(i0, j0) * (1 - fx) * (1 - fy) + at(i0 + 1, j0) * fx * (1 - fy) + at(i0, j0 + 1) * (1 - fx) * fy + at(i0 + 1, j0 + 1) * fx * fy;
 }
