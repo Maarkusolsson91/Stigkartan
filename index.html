@@ -213,6 +213,10 @@ const base = {
   'OpenTopoMap': L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {maxZoom:17, className:'basemap', attribution:'© OpenStreetMap, SRTM | © OpenTopoMap'}),
   'Satellit': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {maxZoom:19, className:'basemap', attribution:'© Esri'})
 };
+// Lantmäteriets topografiska karta (öppna data, CC0) – kräver en gratis API-nyckel som bara sparas i telefonen
+const LM_URL = k => `https://api.lantmateriet.se/open/topowebb-ccby/v1/wmts/token/${encodeURIComponent(k)}/1.0.0/topowebb/default/3857/{z}/{y}/{x}.png`;
+function lmLayer(k) { return L.tileLayer(LM_URL(k), {maxNativeZoom:14, maxZoom:19, className:'basemap', attribution:'© Lantmäteriet'}); }
+try { const k = localStorage.getItem('stigkarta.lmKey') || localStorage.getItem('lmKey'); if (k) base['Lantmäteriet'] = lmLayer(k); } catch (e) {}
 base['OSM standard'].addTo(map);
 
 // Lager som ligger under linjerna
@@ -474,7 +478,7 @@ Object.values(base).forEach(l => l.setZIndex(0));
 overlays['Pister (OpenSnowMap)'].setZIndex(5);
 
 const scaleCtl = L.control.scale({imperial:false}).addTo(map);
-const VERSION = 'v50';
+const VERSION = 'v51';
 map.attributionControl.setPrefix('Stigkartan ' + VERSION);
 
 const $ = id => document.getElementById(id);
@@ -531,15 +535,45 @@ L.DomEvent.disableClickPropagation(drawer);
 let mapKey = ls.get('mapKey') || 'OSM standard', curBase = ls.get('base') || mapKey;
 if (!base[curBase]) curBase = 'OSM standard';
 if (!base[mapKey] || mapKey === 'Satellit') mapKey = 'OSM standard';
+if (!base[curBase]) curBase = mapKey;
 function setBase(k) {
   Object.values(base).forEach(l => { if (map.hasLayer(l)) map.removeLayer(l); });
   base[k].addTo(map); curBase = k;
   if (k !== 'Satellit') mapKey = k;
-  $('mapLbl').textContent = mapKey === 'OpenTopoMap' ? 'Topo' : 'OSM';
+  $('mapLbl').textContent = mapKey === 'OpenTopoMap' ? 'Topo' : mapKey === 'Lantmäteriet' ? 'LM' : 'OSM';
   $('bMap').classList.toggle('on', k !== 'Satellit'); $('bSat').classList.toggle('on', k === 'Satellit');
   ls.set('base', k); ls.set('mapKey', mapKey);
 }
-$('bMap').onclick = () => setBase(curBase === 'Satellit' ? mapKey : (mapKey === 'OSM standard' ? 'OpenTopoMap' : 'OSM standard'));
+// tryck för att växla OSM → Topo → Lantmäteriet → OSM
+$('bMap').onclick = () => {
+  if (curBase === 'Satellit') return setBase(mapKey);
+  const next = {'OSM standard':'OpenTopoMap', 'OpenTopoMap':'Lantmäteriet', 'Lantmäteriet':'OSM standard'}[mapKey] || 'OSM standard';
+  if (next === 'Lantmäteriet' && !base['Lantmäteriet']) { setBase('OSM standard'); return lmKeyPanel(); }
+  setBase(next);
+};
+function lmKeyPanel() {
+  showPanel('lmkey', `<div class="ph"><h2>Lantmäteriets karta</h2><button class="x" id="lkX">✕</button></div>
+    <div>Lantmäteriets topografiska karta har tydliga höjdkurvor, bäckar, myrar och fjällleder – samma kartbild som i appen Min karta, ner till skala 1:50 000. Den är öppna data och gratis, men Lantmäteriet kräver en egen API-nyckel.</div>
+    <ol style="padding-left:20px;margin:8px 0">
+      <li>Skapa ett gratis konto på Lantmäteriets <a href="https://geotorget.lantmateriet.se" target="_blank" rel="noopener">Geotorget</a>.</li>
+      <li>Beställ den öppna produkten <b>Topografisk webbkarta Visning, översiktlig</b> (kostar inget).</li>
+      <li>Skapa en API-nyckel för den och klistra in den här.</li>
+    </ol>
+    <div class="row"><input id="lkKey" placeholder="API-nyckel" autocomplete="off" value="${esc(ls.get('lmKey') || '')}"><button id="lkSave">Spara</button></div>
+    <div id="lkMsg" style="font-size:13px;color:#555;margin-top:4px">Nyckeln sparas bara i den här telefonen, aldrig i appens kod på GitHub.</div>
+    ${base['Lantmäteriet'] ? '<div class="row"><button id="lkDel">Ta bort nyckeln</button></div>' : ''}`);
+  $('lkX').onclick = () => hidePanel('lmkey');
+  if ($('lkDel')) $('lkDel').onclick = () => { ls.set('lmKey', ''); if (curBase === 'Lantmäteriet') setBase('OSM standard'); delete base['Lantmäteriet']; hidePanel('lmkey'); say('Nyckeln är borttagen.'); };
+  $('lkSave').onclick = () => {
+    const k = $('lkKey').value.trim(); if (!k) return;
+    $('lkMsg').textContent = 'Testar nyckeln…';
+    // prova att hämta en kartruta över Älvdalen innan nyckeln sparas
+    const img = new Image();
+    img.onload = () => { ls.set('lmKey', k); if (base['Lantmäteriet'] && map.hasLayer(base['Lantmäteriet'])) map.removeLayer(base['Lantmäteriet']); base['Lantmäteriet'] = lmLayer(k); hidePanel('lmkey'); setBase('Lantmäteriet'); say('Lantmäteriets karta är på. Tryck på kartknappen för att växla.'); };
+    img.onerror = () => { $('lkMsg').innerHTML = '<b>Nyckeln fungerade inte.</b> Kontrollera att den gäller för Topografisk webbkarta Visning, översiktlig, och att du har täckning.'; };
+    img.src = LM_URL(k).replace('{z}', 10).replace('{y}', 289).replace('{x}', 551);
+  };
+}
 $('bSat').onclick = () => setBase('Satellit');
 setBase(curBase);
 
@@ -2513,7 +2547,7 @@ function tileRange(b, z) {
 function countTiles(b, z0, z1) { let c = 0; for (let z = z0; z <= z1; z++) { const r = tileRange(b, z); c += (r.x1 - r.x0 + 1) * (r.y1 - r.y0 + 1); } return c; }
 $('bOff').onclick = async () => {
   const st = await offStats();
-  const bl = base[curBase], maxZ = Math.min(16, bl.options.maxZoom || 16);
+  const bl = base[curBase], maxZ = Math.min(16, bl.options.maxNativeZoom || bl.options.maxZoom || 16);
   showPanel('off', `<div class="ph"><h2>Spara för offline</h2><button class="x" id="oX">✕</button></div>
     <div>Sparar ett område i telefonen så att det fungerar utan täckning.</div>
     <label class="lyr"><input type="checkbox" id="oTrails" checked disabled> Stigar, leder och skogsbilvägar</label>
@@ -2580,7 +2614,7 @@ async function saveArea(b, opt = {}) {
     for (let z = 10; z <= z1; z++) {
       const r = tileRange(b, z);
       for (let x = r.x0; x <= r.x1; x++) for (let y = r.y0; y <= r.y1; y++) {
-        if (opt.base && z <= (bl.options.maxZoom || 19)) { const sd = bl.options.subdomains || 'abc'; urls.push([L.Util.template(bl._url, {s:sd[Math.abs(x + y) % sd.length], z, x, y, r:''}), 'no-cors']); }
+        if (opt.base && z <= (bl.options.maxNativeZoom || bl.options.maxZoom || 19)) { const sd = bl.options.subdomains || 'abc'; urls.push([L.Util.template(bl._url, {s:sd[Math.abs(x + y) % sd.length], z, x, y, r:''}), 'no-cors']); }
         if (opt.dem && z <= 15) urls.push([DEM(z).replace('{x}', x).replace('{y}', y), 'cors']);
       }
     }
